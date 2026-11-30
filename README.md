@@ -80,6 +80,7 @@ Skill 会在首次初始化时将完整工具包检出到 `~/.local/share/agent-
 1. 审阅 `requirement.md`，确认本次范围、业务规则和验收条件。
 2. 需求确认后审阅 `design.md`，确认实现方案；协调 Agent 随后在授权范围内准备仓库和执行材料。
 3. 开发中按任务和里程碑评审具体差异与验证结果，并按实际范围授权提交；全部任务结束后进行集成验收。推送、PR、合并和部署分别核对授权。
+4. 交付完成后由协调 Agent 补全最终报告并处理归档清理：保留需求、方案和必要交付证据，清理已授权的临时、重复及仓库资源，核验结果并同步引用。用户指定已完成旧需求时可直接进入收尾，沿用已有清理授权。
 
 ## 交付材料
 
@@ -96,6 +97,8 @@ Skill 会在首次初始化时将完整工具包检出到 `~/.local/share/agent-
 
 恢复已有需求时沿用原材料位置。真实需求材料和本地状态不应提交到工具包的公开仓库。
 
+归档后保留需求、方案、最终报告、整体记录，以及必要确认、评审、验证和控制快照。独立 CLI、重复执行快照、过时执行说明和可重新获取的产物按[交付收尾](skills/delivery-flow/references/delivery-closeout.md)筛选；正式 worktree 和支撑仓库副本须核实提交已可靠保存、无人依赖且有对应清理授权。归档控制文件保留历史状态，整体完成不等于原未运行检查已经通过。
+
 ## 使用边界
 
 - 只支持共享本地文件系统上的协调，跨机器协作尚未验证。
@@ -108,14 +111,15 @@ Skill 会在首次初始化时将完整工具包检出到 `~/.local/share/agent-
 
 | 文档 | 用途 |
 |---|---|
-| [agent-delivery-kit](skills/agent-delivery-kit/SKILL.md) | 首次配置、新建或续接需求的用户入口 |
-| [delivery-flow](skills/delivery-flow/SKILL.md) | 完整交付、调度与跨会话恢复入口 |
+| [agent-delivery-kit](skills/agent-delivery-kit/SKILL.md) | 首次配置、新建、续接或收尾需求的用户入口 |
+| [delivery-flow](skills/delivery-flow/SKILL.md) | 完整交付、调度、跨会话恢复与收尾入口 |
 | [requirement-analysis](skills/requirement-analysis/SKILL.md) / [需求模板](skills/requirement-analysis/assets/requirement_template.md) | 需求整理与确认 |
 | [technical-design](skills/technical-design/SKILL.md) / [方案模板](skills/technical-design/assets/design_template.md) | 技术设计与方案评审 |
 | [repository-preparation](skills/repository-preparation/SKILL.md) | 基线核查与 worktree 准备 |
 | [delivery-review](skills/delivery-review/SKILL.md) / [integration-validation](skills/integration-validation/SKILL.md) | 单任务评审与跨仓库验收 |
 | [Agent 委派与可选角色配置](skills/delivery-flow/references/agent-delegation.md) | 执行者职责、调用输入与专业角色配置 |
 | [验证与证据](skills/delivery-flow/references/validation-and-evidence.md) / [产物管理](skills/delivery-flow/references/artifact-management.md) | 验证标准、替代路径与资源管理 |
+| [交付收尾](skills/delivery-flow/references/delivery-closeout.md) | 完成依据、材料保留、仓库及过程材料清理、最终报告与归档核验 |
 | [CLI 文档](docs/cli.md) | 命令、控制文件字段、输出和退出码 |
 
 ## 工作原理

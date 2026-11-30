@@ -23,7 +23,7 @@
 | `control_ready` | 文档和任务图一致、CLI 检查通过、可分发任务 |
 | `developing` | 仓库 Agent 按依赖认领、开发、评审和验证 |
 | `verifying` | 所有任务已结束，进行跨仓库整体验收与证据复核 |
-| `completed` | 全部完成条件满足，最终报告已落盘 |
+| `completed` | 正常交付完成条件满足，或用户明确确认指定旧需求完成并要求收尾；最终报告已落盘，完成依据及实际验证范围明确 |
 | `blocked` | 环境、权限、提交授权或执行故障阻止继续推进 |
 
 正常按表顺序推进，需求/方案评审等待使用对应 awaiting 状态，不冒充已确认或执行失败。开发阶段的单任务 Review 或提交等待保留 `claimed`，在该任务的评审入口和 `delivery.json` 中记录，不新增 CLI 任务状态或退回文档评审阶段。
@@ -80,6 +80,12 @@
 - `agents[]`：`session_id`、`owner`、`task_ids`、`repo`；没有真实会话时不填造假的 ID。
 - `repositories[]`：保存逐仓来源、准备结果和当前交付修订；`delivery_commit`、证据指针及 `corrections[]` 的字段与恢复规则统一见 [恢复约定](recovery-and-corrections.md)。
 - `pushes[]`：逐仓普通推送及远端核验记录，包含稳定 `id`、`repo`、`remote`、`ref`、固定 `commit`、实际 `remote_commit`、`result`、`verified_at`、`evidence`；失败或未核验字段如实保留，远端地址与证据不包含凭证。缺少该可选字段的旧实例仍可恢复。
+- `report` / `completed_at`：唯一最终交付报告入口及实际完成记录时间；未形成报告或未结束需求时不填写完成时间。
+- `completion`：按实际需要记录完成依据 `basis`、确认/验收证据 `evidence` 及其范围；用户确认旧需求完成时使用 `user_confirmed_requirement_complete`，明确原失败和未验证范围，不伪装为 Agent 验收通过。
+- `archive` / `control.state`：归档时按需记录时间、历史任务快照的用途和停止调度的依据；`control.state` 为 `archived` 表示原任务图仅供历史读取，不新增 CLI 状态或改写任务结果。
+- `cleanup`：按需记录实际清理范围及授权、时间、已删除路径、仍保留资源及其条件、失败或未执行范围；结果与整体完成分开维护，不能由 `status: completed` 推断所有资源已删除。
+
+上述收尾字段按[交付收尾](delivery-closeout.md)在事实形成时补充，不要求旧记录迁移或增加新的状态清单。完成确认及批准沿用实际来源；历史 `claimed`、失败和未运行结果保留其原含义。删除执行二进制、工作区或固定产物后，移除其当前使用指针，将必要历史位置保存在归档或清理说明中，保留有效报告、提交和证据入口。
 
 协调者独占写入 `delivery.json`，使用文件系统锁、同目录临时文件完整写入和刷新后原子替换，保留未知字段；这些是协调者的写入要求，CLI 不负责该文件。交接协调权前确认旧协调者停止写入，不能只依赖记录中的名字推断互斥。批准、修复和重试去重按恢复约定，history 只记录真实阶段转移。
 

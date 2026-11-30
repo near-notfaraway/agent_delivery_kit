@@ -1,11 +1,11 @@
 ---
 name: agent-delivery-kit
-description: Set up Agent Delivery Kit and open its delivery workflow. Use when the user asks to initialize the kit, check coordctl, configure its optional agents, or start or resume a requirement with Agent Delivery Kit.
+description: Set up Agent Delivery Kit and open its delivery workflow. Use when the user asks to initialize the kit, check coordctl, configure its optional agents, or start, resume, archive, or clean up a requirement with Agent Delivery Kit.
 ---
 
 # Agent Delivery Kit
 
-本入口负责首次配置，以及将新建或续接请求转交给 `delivery-flow`。交付阶段、确认和写入规则以实际读取的 `delivery-flow` 为准。
+本入口负责首次配置，以及将新建、续接或已完成需求的收尾请求转交给 `delivery-flow`。交付阶段、确认和写入规则以实际读取的 `delivery-flow` 为准。
 
 ## 定位工具包
 
@@ -22,8 +22,10 @@ description: Set up Agent Delivery Kit and open its delivery workflow. Use when 
 3. 默认使用宿主现有的通用 Agent。用户要配置专业 Agent 时，读取 `skills/delivery-flow/references/agent-delegation.md` 的“可选专业角色的配置”，使用 `agents/` 中的源指令，按宿主支持的方式配置和核验。宿主需要用户点击时，只指出具体操作；安装文件已写入不等于宿主已发现或角色已实际运行。专业角色缺失不阻塞通用流程。
 4. 报告实际工具包位置、`coordctl` 检查结果和可选角色状态。Git、Go、权限、下载、构建或试运行未通过时，说明实际失败与恢复方式，不声称初始化完成；有有效检出时，可按正常授权继续文档整理。初始化本身不创建需求目录、任务图或业务 worktree。
 
-## 新建或续接需求
+## 新建、续接或收尾需求
 
 实际读取已核验工具包目录中的 `skills/delivery-flow/SKILL.md`。以工具包根目录的绝对路径作为 `KIT_DIR`，传递用户的需求、涉及仓库或原需求目录。由 `delivery-flow` 辨别新建和恢复、核对已有效的确认及授权，并按当前阶段读取仓库内的其他 Skills。
 
 正常启动或续接不重复安装、配置角色或试编译。正式交付使用需求独立的 `coordctl`：新需求在执行准备阶段构建，已有需求按恢复约定检查并沿用其二进制。仅选择本 Skill 不构成需求、方案、提交或发布授权。
+
+用户指定已完成需求并要求报告、归档或清理时，交给 delivery-flow 的收尾阶段，沿用原入口和已有授权；不为清理重新编译 CLI、准备仓库或启动任务。

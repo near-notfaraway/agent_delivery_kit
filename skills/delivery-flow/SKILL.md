@@ -1,6 +1,6 @@
 ---
 name: delivery-flow
-description: Coordinate analysis, design review, worktrees, and multi-agent delivery with coordctl. Use when users ask to develop a requirement or resume delivery. Not for isolated edits.
+description: Coordinate analysis, design review, worktrees, and multi-agent delivery with coordctl. Use when users ask to develop, resume, close out, archive, or clean up a requirement. Not for isolated implementation or instruction edits.
 ---
 
 # 完整交付流程
@@ -45,6 +45,7 @@ description: Coordinate analysis, design review, worktrees, and multi-agent deli
 | 当前入口有本次需求/方案正文，但缺少 delivery.json 或确认依据 | 核实确为当前交付材料后按第 3 节兼容接入；没有真实确认时恢复到首个未确认阶段，不能因文件存在而跳过评审 |
 | 只在其他目录发现同名历史需求、已评审方案或控制文件，用户未指定续接 | 仅作参考，不将其目录、版本、批准、owner、result 或任务图导入本次交付 |
 | 用户明确续接指定旧交付，或已有本次交付记录明确指向旧位置 | 沿原入口恢复，不因默认目录不存在而重建；找不到或无法核验关键材料时保留对应缺口，不新建目录伪装恢复成功 |
+| 用户指定已完成需求，只要求补全交付报告、归档或清理 | 核对原入口、完成依据及本次清理范围，直接进入第 10 节；不初始化控制、重建 worktree 或恢复任务调度 |
 | 用户明确将某份旧文档作为本次基线 | 核对确切原文及版本，并记录本次采用的范围；只有明确覆盖该整稿的真实确认才可沿用批准，不自动采用旧任务状态或发布授权 |
 
 “开发这个需求，之前有需求信息和预调研方案”表示开发意图及参考输入，不等于确认了当前需求和方案。既有批准仅在同一交付、同一版本和实际范围内恢复；用户明确采用并确认旧整稿时，不再重复询问同一批准。整理、重写或补全后发生内容变化，按所属阶段 Skill 记录受影响的确认。
@@ -66,7 +67,7 @@ description: Coordinate analysis, design review, worktrees, and multi-agent deli
 1. 新需求先进入 `analyzing_requirement`，按来源材料管理登记相关输入并收录必要原文，再按委派约定提供来源身份、实际读取范围、名称、当前文档位置及本次已有结论，由 mainAgent 或需求设计 subAgent 执行 `requirement-analysis`。材料无法读取时登记缺口，继续可独立整理的部分。
 2. 核验返回的 `requirement.md` 及真实状态。mainAgent 组织需要的澄清和整稿 Review，反馈由文档 writer 按需求 Skill 写回；稿件就绪进入 `awaiting_requirement_review`，实际整稿确认后同步 `delivery.json` 并进入 `requirement_confirmed`。
 3. 进入 `designing`，提供确认需求及仓库只读入口，由 mainAgent 或需求设计 subAgent 执行 `technical-design`。该 Skill 负责模板、仓库核查、模块契约与验证计划，不提前创建 worktree 或控制目录。
-4. 核验返回的 `design.md` 和未决事项，并按 [技术方案写作与交付检查](../technical-design/references/document-writing.md) 检查评审入口、必要核查和真实状态；“整理中”或“修订中”的稿件继续在 `designing` 完成，交审或交确认后才进入 `awaiting_design_review`。mainAgent 展示具体版本并组织反馈，按所属 Skill 同步受影响文档。整稿确认后同步 `delivery.json` 并进入 `design_confirmed`，继续授权范围内的准备。
+4. 核验方案是否基于本次有效版本，并按 [技术方案写作与交付检查](../technical-design/references/document-writing.md) 核对关键事实依据、既定结论和真正待决的问题；无待决问题时不补评审章节。“整理中”或“修订中”的稿件继续在 `designing` 完成，交审或交确认后才进入 `awaiting_design_review`。mainAgent 展示具体版本并组织反馈，按所属 Skill 同步受影响文档。整稿确认后同步 `delivery.json` 并进入 `design_confirmed`，继续授权范围内的准备。
 
 需求和方案服务人工评审，Agent 命令和执行任务放入后续控制目录。会话已有确认时保留授权直接推进，不能要求用户重复确认。
 
@@ -176,3 +177,11 @@ go build -o "$CONTROL_DIR/bin/coordctl" ./cmd/coordctl
 整体验收通过且有对应仓库、目标和范围的明确推送授权时，mainAgent 在执行或恢复推送前读取 [逐仓推送步骤](references/push-delivery.md)，普通推送固定 `delivery_commit` 并核验远端 SHA。沿用已有条件式授权，保留逐仓成功与失败，不 force push 或推导 PR、合并、部署授权。
 
 全部必需验收和本次要求的推送核验完成后，更新报告和整体状态为 `completed`。部分推送失败按真实可推进范围保留 `verifying` 或 `blocked`；明确仅本地交付时按其确认范围收尾。
+
+## 10. 需求完成后的归档与清理
+
+由 mainAgent 读取并执行[交付收尾](references/delivery-closeout.md)。正常交付完成后主动核对保留材料和资源，处理已授权的临时及重复材料；正式 worktree、支撑仓库副本和必要历史证据按本次或会话已有的实际清理授权处理，未覆盖的范围保留并说明。已有授权直接沿用，不重复确认。
+
+用户明确确认指定旧需求完成、只要求报告或清理时，沿原需求目录执行本节，记录用户完成确认及原验证范围；保持历史任务状态和验证事实，不补造全部验收通过。只要求清理仍在开发的需求不改变其完成状态。
+
+先补全唯一的 `delivery-report.md`，保存固定交付提交、批准、必要失败与最终证据，再逐项清理并核验。同步整体记录、归档控制快照、可读引用和资源保留条件；分别报告已删除、仍保留和清理失败的范围。归档和清理恢复只补缺失步骤，不重新开发、调度或重放 Git 动作。
