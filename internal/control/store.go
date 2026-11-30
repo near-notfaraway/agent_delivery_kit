@@ -1,10 +1,13 @@
 package control
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"syscall"
 )
 
@@ -73,6 +76,7 @@ func (s *Store) Load() (*Project, error) {
 	return &project, nil
 }
 
+// Summary reports pending tasks whose dependencies and worktree are available.
 func (s *Store) Summary() (Summary, error) {
 	project, err := s.Load()
 	if err != nil {
@@ -98,7 +102,14 @@ func (s *Store) Summary() (Summary, error) {
 				break
 			}
 		}
-		if ready {
+		if !ready {
+			continue
+		}
+		occupant, err := s.worktreeOccupant(task, project.Tasks)
+		if err != nil {
+			return Summary{}, err
+		}
+		if occupant == "" {
 			summary.Ready = append(summary.Ready, task.ID)
 		}
 	}
@@ -129,8 +140,9 @@ func (s *Store) Context(taskID string) (TaskContext, error) {
 	return context, nil
 }
 
+// Claim checks dependencies and reserves the task and its worktree under one lock.
 func (s *Store) Claim(taskID, owner string) error {
-	return s.withLock(func() error {
+	return withLock(s.path, func() error {
 		project, err := s.Load()
 		if err != nil {
 			return err
@@ -155,14 +167,23 @@ func (s *Store) Claim(taskID, owner string) error {
 					return fmt.Errorf("task %q dependency %q has status %q", taskID, dependencyID, status)
 				}
 			}
-			project.Tasks[i].Status = "claimed"
-			project.Tasks[i].Owner = owner
+			task := &project.Tasks[i]
+			occupant, err := s.worktreeOccupant(*task, project.Tasks)
+			if err != nil {
+				return err
+			}
+			if occupant != "" {
+				return fmt.Errorf("task %q worktree %q is already claimed by task %q", taskID, task.Repo, occupant)
+			}
+			task.Status = "claimed"
+			task.Owner = owner
 			return s.save(project)
 		}
 		return fmt.Errorf("task %q not found", taskID)
 	})
 }
 
+// Complete saves the first result and accepts exact retries without rewriting it.
 func (s *Store) Complete(taskID, owner string, completion Completion) error {
 	if completion.Commit == "" {
 		return fmt.Errorf("completion commit is required")
@@ -173,20 +194,31 @@ func (s *Store) Complete(taskID, owner string, completion Completion) error {
 	if completion.Handoff == "" {
 		return fmt.Errorf("completion handoff is required")
 	}
-	return s.withLock(func() error {
+	return withLock(s.path, func() error {
 		project, err := s.Load()
 		if err != nil {
 			return err
 		}
 		for i := range project.Tasks {
-			if project.Tasks[i].ID != taskID {
+			task := &project.Tasks[i]
+			if task.ID != taskID {
 				continue
 			}
-			if project.Tasks[i].Owner != owner {
-				return fmt.Errorf("task %q is owned by %q", taskID, project.Tasks[i].Owner)
+			if task.Owner != owner {
+				return fmt.Errorf("task %q is owned by %q", taskID, task.Owner)
 			}
-			project.Tasks[i].Status = "completed"
-			project.Tasks[i].Result = &completion
+			if task.Status == "completed" {
+				result := task.Result
+				if result != nil && result.Commit == completion.Commit && result.Handoff == completion.Handoff && slices.Equal(result.Validation, completion.Validation) {
+					return nil
+				}
+				return fmt.Errorf("task %q is already completed with different evidence", taskID)
+			}
+			if task.Status != "claimed" {
+				return fmt.Errorf("task %q has status %q and cannot be completed", taskID, task.Status)
+			}
+			task.Status = "completed"
+			task.Result = &completion
 			return s.save(project)
 		}
 		return fmt.Errorf("task %q not found", taskID)
@@ -197,7 +229,7 @@ func (s *Store) Skip(taskID, reason string) error {
 	if reason == "" {
 		return fmt.Errorf("skip reason is required")
 	}
-	return s.withLock(func() error {
+	return withLock(s.path, func() error {
 		project, err := s.Load()
 		if err != nil {
 			return err
@@ -205,6 +237,9 @@ func (s *Store) Skip(taskID, reason string) error {
 		for i := range project.Tasks {
 			if project.Tasks[i].ID != taskID {
 				continue
+			}
+			if project.Tasks[i].Status != "pending" {
+				return fmt.Errorf("task %q has status %q and cannot be skipped", taskID, project.Tasks[i].Status)
 			}
 			project.Tasks[i].Status = "skipped"
 			project.Tasks[i].Resolution = reason
@@ -214,8 +249,98 @@ func (s *Store) Skip(taskID, reason string) error {
 	})
 }
 
-func (s *Store) withLock(action func() error) error {
-	lock, err := os.OpenFile(s.path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+// worktreeOccupant compares directory identity so symlink aliases share occupancy.
+func (s *Store) worktreeOccupant(task Task, tasks []Task) (string, error) {
+	if task.Repo == "" {
+		return "", nil
+	}
+	path := s.worktreePath(task.Repo)
+	for _, other := range tasks {
+		if other.Status != "claimed" || other.Repo == "" {
+			continue
+		}
+		otherPath := s.worktreePath(other.Repo)
+		if path == otherPath {
+			return other.ID, nil
+		}
+		info, err := os.Stat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		otherInfo, err := os.Stat(otherPath)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if os.SameFile(info, otherInfo) {
+			return other.ID, nil
+		}
+	}
+	return "", nil
+}
+
+func (s *Store) worktreePath(path string) string {
+	if filepath.IsAbs(path) {
+		return path
+	}
+	// Let the OS resolve parent components after following symlinks.
+	return filepath.Dir(s.path) + string(os.PathSeparator) + path
+}
+
+func (s *Store) save(project *Project) error {
+	data, err := json.MarshalIndent(project, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeAtomic(s.path, append(data, '\n'))
+}
+
+// AddDecision appends a decision once, preserving previous records byte for byte.
+func (s *Store) AddDecision(decision Decision) error {
+	path := filepath.Join(filepath.Dir(s.path), "decisions.jsonl")
+	return withLock(path, func() error {
+		data, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		found := false
+		for i, line := range bytes.Split(data, []byte{'\n'}) {
+			if len(bytes.TrimSpace(line)) == 0 {
+				continue
+			}
+			var existing Decision
+			if err := json.Unmarshal(line, &existing); err != nil {
+				return fmt.Errorf("read %s line %d: %w", path, i+1, err)
+			}
+			if existing.ID != decision.ID {
+				continue
+			}
+			if existing != decision {
+				return fmt.Errorf("decision %q already exists with different content", decision.ID)
+			}
+			found = true
+		}
+		if found {
+			return nil
+		}
+		record, err := json.Marshal(decision)
+		if err != nil {
+			return err
+		}
+		if len(data) != 0 && data[len(data)-1] != '\n' {
+			data = append(data, '\n')
+		}
+		return writeAtomic(path, append(append(data, record...), '\n'))
+	})
+}
+
+func withLock(path string, action func() error) error {
+	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
@@ -227,12 +352,9 @@ func (s *Store) withLock(action func() error) error {
 	return action()
 }
 
-func (s *Store) save(project *Project) error {
-	data, err := json.MarshalIndent(project, "", "  ")
-	if err != nil {
-		return err
-	}
-	temporary, err := os.CreateTemp(filepath.Dir(s.path), ".project-*.tmp")
+// writeAtomic replaces a control file after its new contents are safely staged.
+func writeAtomic(path string, data []byte) error {
+	temporary, err := os.CreateTemp(filepath.Dir(path), ".coordctl-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -242,7 +364,7 @@ func (s *Store) save(project *Project) error {
 		temporary.Close()
 		return err
 	}
-	if _, err := temporary.Write(append(data, '\n')); err != nil {
+	if _, err := temporary.Write(data); err != nil {
 		temporary.Close()
 		return err
 	}
@@ -253,20 +375,5 @@ func (s *Store) save(project *Project) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	return os.Rename(temporaryPath, s.path)
-}
-
-func (s *Store) AddDecision(decision Decision) error {
-	data, err := json.Marshal(decision)
-	if err != nil {
-		return err
-	}
-	path := filepath.Join(filepath.Dir(s.path), "decisions.jsonl")
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	_, err = file.Write(append(data, '\n'))
-	return err
+	return os.Rename(temporaryPath, path)
 }

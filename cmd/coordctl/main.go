@@ -16,7 +16,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: coordctl <claim|complete|context|decide|skip|summary> [flags]")
+		fmt.Fprintln(stderr, "usage: coordctl <claim|complete|context|decide|skip|status|summary> [flags]")
 		return 2
 	}
 
@@ -132,6 +132,25 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "skipped %s\n", *task)
 		return 0
+
+	case "status":
+		flags := flag.NewFlagSet("status", flag.ContinueOnError)
+		flags.SetOutput(stderr)
+		delivery := flags.String("delivery", "", "path to delivery JSON")
+		project := flags.String("project", "", "override path to project JSON")
+		if err := flags.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if *delivery == "" || flags.NArg() != 0 {
+			fmt.Fprintln(stderr, "usage: coordctl status --delivery <path> [--project <path>]")
+			return 2
+		}
+		status, err := control.ReadDeliveryStatus(*delivery, *project)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		return writeJSON(status, stdout, stderr)
 
 	case "summary":
 		flags := flag.NewFlagSet("summary", flag.ContinueOnError)

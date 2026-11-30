@@ -96,7 +96,7 @@ mainAgent 直接执行 [repository-preparation](../repository-preparation/SKILL.
 go build -o "$CONTROL_DIR/bin/coordctl" ./cmd/coordctl
 ```
 
-设置 `COORD="$CONTROL_DIR/bin/coordctl"`、`PROJECT="$CONTROL_DIR/project.json"`。运行 `summary`，逐任务运行 `context`，核对输出和预期任务图一致。CLI 不负责校验所有图结构、文档确认、Git 修订真实性或证据质量，以上检查由协调者完成。
+设置 `COORD="$CONTROL_DIR/bin/coordctl"`、`PROJECT="$CONTROL_DIR/project.json"`。用 `status --delivery <实际 delivery.json> --project "$PROJECT"` 检查 `graph_issues` 并核对任务范围；旧 CLI 没有 `status` 时，用 `summary` 和逐任务 `context` 核对。文档确认真实性、授权范围和证据质量仍由协调者判断。
 
 命令、字段和退出码查询 [CLI 文档](../../docs/cli.md)，阶段执行与门禁以本 Skill 及相关执行约定为准。
 
