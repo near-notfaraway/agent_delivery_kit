@@ -19,7 +19,7 @@ docs/              CLI 参考和 README 配图
 - 改任务认领、依赖或状态存储：看 [`internal/control/store.go`](internal/control/store.go) 和 [`store_test.go`](internal/control/store_test.go)。涉及 `project.json` 格式时，核对现有版本 1 文件和[任务图模板](templates/project.template.json)。
 - 改安装或初始化：看 [入口 Skill](skills/agent-delivery-kit/SKILL.md) 和 README 的「快速开始」。改交付行为时，从 [delivery-flow](skills/delivery-flow/SKILL.md) 找到对应的阶段指令、参考文件或模板。
 
-`project.json` 是 CLI 管理的任务状态，`decisions.jsonl` 由 CLI 追加；`delivery.json` 中的整体进度和确认记录由协调 Agent 维护。
+`project.json` 是 CLI 管理的任务状态，`decisions.jsonl` 由 CLI 追加；`delivery.json` 中的整体进度和确认记录由协调 Agent 决定，并统一通过 `coordctl delivery-update` 写入。所有写入者使用目标文件名加 `.lock` 的锁，不自选锁名或直接覆盖记录。
 
 ## 本地开发
 

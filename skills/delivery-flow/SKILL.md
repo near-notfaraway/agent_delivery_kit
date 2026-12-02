@@ -50,7 +50,7 @@ description: Coordinate analysis, design review, worktrees, and multi-agent deli
 
 “开发这个需求，之前有需求信息和预调研方案”表示开发意图及参考输入，不等于确认了当前需求和方案。既有批准仅在同一交付、同一版本和实际范围内恢复；用户明确采用并确认旧整稿时，不再重复询问同一批准。整理、重写或补全后发生内容变化，按所属阶段 Skill 记录受影响的确认。
 
-写入前检查父目录和目标位置，冲突目录不得覆盖。初始化或恢复整体记录前，读取 [整体交付记录](references/delivery-records.md)。确认为新建后，从 [delivery.template.json](assets/delivery.template.json) 初始化 `delivery.json`，填写真实名称、绝对路径、已明确的分支、时间和授权依据，初始 `status` 为 `init`。新需求的文档版本按各模板起步，不沿用参考资料的版本号；尚未明确但不影响需求分析的执行配置留到相应阶段核查。
+写入前检查父目录和目标位置，冲突目录不得覆盖。初始化或恢复整体记录前，读取 [整体交付记录](references/delivery-records.md)。确认为新建后，以 [delivery.template.json](assets/delivery.template.json) 为基础填写真实名称、绝对路径、已明确的分支、时间和授权依据，初始 `status` 为 `init`，通过 `coordctl delivery-update --expected-sha256 absent` 创建 `delivery.json`。新需求的文档版本按各模板起步，不沿用参考资料的版本号；尚未明确但不影响需求分析的执行配置留到相应阶段核查。
 
 材料布局见整体交付记录，按阶段和实际需要创建；`requirement.md` / `design.md` 为唯一正文，可分别关联线上文档，更新与同步按整体交付记录执行。执行说明和任务图在仓库全部就绪后生成。恢复沿用原位置，来源、证据与临时资源分别按第 1 节引用的共用约定处理。
 
@@ -58,7 +58,7 @@ description: Coordinate analysis, design review, worktrees, and multi-agent deli
 
 状态转移、批准登记及记录恢复前，按 [整体交付记录](references/delivery-records.md) 核对进入条件、文档状态映射、当前与已确认版本、字段和写入方式。整体阶段与真实确认由 mainAgent 唯一维护，`project.json` 保持 version 1，任务状态只通过 CLI 修改。
 
-`delivery.json` 写入仍须使用文件系统锁、同目录临时文件刷新后原子替换并保留未知字段；交接协调权先确认旧 writer 停止。只记录真实确认和阶段转移，局部答复、Agent 返回或文件存在不等于整稿获批，参考资料不自动成为当前批准。
+初始化、更新和归档 `delivery.json` 都通过 `coordctl delivery-update`，统一使用 `delivery.json.lock`；命令负责锁内版本核对、保留未涉及字段和原子写入。读取快照、补丁及旧锁处理按 [整体交付记录](references/delivery-records.md)，不得自行选择锁名或直接覆盖记录；交接协调权先确认旧 writer 停止。只记录真实确认和阶段转移，局部答复、Agent 返回或文件存在不等于整稿获批，参考资料不自动成为当前批准。
 
 需求和方案评审等待使用对应 awaiting 状态；任务 Review 等待保持 `claimed` 和原 owner。局部阻塞不停止独立工作，当前阶段所有工作受阻时才进入 `blocked` 并保存续接条件。恢复核验当前文档、Git、CLI 与证据，保留成功副作用和有效授权；基线变化显式同步受影响确认和历史，不静默回退或重建旧交付。
 

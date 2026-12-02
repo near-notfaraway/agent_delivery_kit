@@ -1,7 +1,9 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +17,42 @@ func TestCoordinationAcrossProcesses(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build coordctl: %v\n%s", err, out)
 	}
+
+	t.Run("delivery writers reject concurrent stale patches", func(t *testing.T) {
+		dir := t.TempDir()
+		delivery := filepath.Join(dir, "delivery.json")
+		initial := `{"name":"demo","status":"init","history":[{"id":"original"}]}`
+		writeStatusInput(t, delivery, initial)
+		alias := filepath.Join(t.TempDir(), "alias")
+		if err := os.Symlink(dir, alias); err != nil {
+			t.Fatal(err)
+		}
+		start := make(chan struct{})
+		results := make(chan error, 2)
+		for i, path := range []string{delivery, filepath.Join(alias, "delivery.json")} {
+			patch := filepath.Join(dir, fmt.Sprintf("patch-%d.json", i))
+			writeStatusInput(t, patch, fmt.Sprintf(`{"history":[{"id":"original"},{"id":"writer-%d"}]}`, i))
+			go func() {
+				<-start
+				results <- exec.Command(binary, "delivery-update", "--delivery", path, "--patch", patch,
+					"--expected-sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(initial)))).Run()
+			}()
+		}
+		close(start)
+		successes := 0
+		for range 2 {
+			if err := <-results; err == nil {
+				successes++
+			}
+		}
+		if successes != 1 {
+			t.Fatalf("successful delivery writers = %d, want 1", successes)
+		}
+		after := readCoordinationFile(t, delivery)
+		if !strings.Contains(after, "original") || strings.Count(after, "writer-") != 1 {
+			t.Fatalf("history lost or overwritten: %s", after)
+		}
+	})
 
 	t.Run("complete preserves the first result", func(t *testing.T) {
 		project, call := newCoordinationFixture(t, binary)

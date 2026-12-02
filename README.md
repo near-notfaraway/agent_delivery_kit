@@ -90,7 +90,7 @@ Skill 会在首次初始化时将完整工具包检出到 `~/.local/share/agent-
 | 材料 | 用途 |
 |---|---|
 | `requirement.md` / `design.md` | 各保留一份最新正文，可分别关联线上文档并在更新时一并同步 |
-| `delivery.json` | 协调者维护的整体进度、确认记录和当前交付修订 |
+| `delivery.json` | 协调者通过 `coordctl delivery-update` 维护的整体进度、确认记录和当前交付修订 |
 | `control/` | 引用最新确认正文的执行说明、任务图及需求独立的 CLI |
 | `reviews/` / `validation/` | 各任务的评审结论、验证结果和必要证据 |
 | `repos/` | 各业务仓库的隔离 worktree |
@@ -127,7 +127,7 @@ Skill 会在首次初始化时将完整工具包检出到 `~/.local/share/agent-
 
 ## 工作原理
 
-工具包由 Markdown Skills、文档模板和 Go CLI `coordctl` 组成。协调 Agent 按 Skills 整理需求、推进评审并安排任务；`coordctl` 保存任务状态、检查依赖并提供上游交接上下文。
+工具包由 Markdown Skills、文档模板和 Go CLI `coordctl` 组成。协调 Agent 按 Skills 整理需求、推进评审并安排任务；`coordctl` 保存任务状态、检查依赖并提供上游交接上下文，同时为整体交付记录提供统一的加锁、版本核对与原子写入入口。
 
 CLI 负责持久化任务事实；评审、验证和授权门禁由 Agent 按 Skills 落实。[控制文件模板](templates/project.template.json)提供了 version 1 的空任务图，实际任务图按确认方案生成。
 

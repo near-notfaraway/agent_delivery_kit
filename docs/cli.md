@@ -1,6 +1,6 @@
 # coordctl CLI
 
-`coordctl` 管理 version 1 `project.json` 中的任务认领、依赖、完成证据、上下文和设计偏离记录。`status` 还能只读汇总整体交付。构建与试运行见 [README 的构建说明](../README.md#构建并试运行-cli)，实际交付准备见 [delivery-flow](../skills/delivery-flow/SKILL.md)。
+`coordctl` 管理 version 1 `project.json` 中的任务认领、依赖、完成证据、上下文和设计偏离记录。`status` 只读汇总整体交付，`delivery-update` 为协调者提供统一的整体记录写入入口。构建与试运行见 [README 的构建说明](../README.md#构建并试运行-cli)，实际交付准备见 [delivery-flow](../skills/delivery-flow/SKILL.md)。
 
 ## 使用已有控制目录
 
@@ -12,9 +12,42 @@ COORD="$CONTROL_DIR/bin/coordctl"
 PROJECT="$CONTROL_DIR/project.json"
 ```
 
-`KIT_DIR` 在流程中表示工具包的绝对路径。需求与方案、整体记录和控制材料的位置由交付流程定义。任务命令读取指定的控制文件；只有 `status` 读取 `delivery.json`，仍不解析 Markdown 正文。恢复已有需求时沿用其入口和二进制；需要 `status` 时，也可用新版 CLI 单独读取旧记录。
+`KIT_DIR` 在流程中表示工具包的绝对路径。需求与方案、整体记录和控制材料的位置由交付流程定义。任务命令读取指定的控制文件；`status` 与 `delivery-update` 操作 `delivery.json`，均不解析 Markdown 正文。恢复已有需求时沿用其入口和任务二进制；新版 CLI 可单独查询或更新旧整体记录。
 
 ## 命令
+
+### delivery-update：统一写入整体记录
+
+```bash
+coordctl delivery-update \
+  --delivery /path/to/delivery.json \
+  --patch /path/to/patch.json \
+  --expected-sha256 "<读取快照的 SHA-256>"
+```
+
+三个参数均必填。`--patch` 为 JSON 对象，按 JSON Merge Patch 语义递归合并：未涉及字段保留，`null` 删除字段，数组整体替换；修改数组时必须在补丁中保留仍有效的历史项。数值精度及未知字段不因解析而丢失。
+
+按以下顺序保存读取快照、据此核对事实并准备 `/path/to/patch.json`，再从这份快照计算摘要并写入：
+
+```bash
+DELIVERY=/path/to/delivery.json
+SNAPSHOT="$(mktemp "${TMPDIR:-/tmp}/delivery-read.XXXXXX")" &&
+cp "$DELIVERY" "$SNAPSHOT"
+
+# Read SNAPSHOT and prepare the patch before continuing.
+EXPECTED_SHA256="$(shasum -a 256 "$SNAPSHOT")" &&
+EXPECTED_SHA256="${EXPECTED_SHA256%% *}" &&
+coordctl delivery-update \
+  --delivery "$DELIVERY" --patch /path/to/patch.json \
+  --expected-sha256 "$EXPECTED_SHA256"
+rm "$SNAPSHOT"
+```
+
+CLI 解析实际目标路径，使目录和文件的符号链接别名共用目标文件名加 `.lock` 的锁，通常为 `delivery.json.lock`。锁覆盖版本核对、读取、合并与同目录临时文件刷新后的原子替换。版本不匹配时退出 `1`，原记录不变；重新读取、合并后再更新，不能用写前重算当前文件摘要的方式绕过冲突。
+
+创建记录时，以填好的交付模板作为补丁，传 `--expected-sha256 absent`。目标已存在时拒绝覆盖；父目录须先存在。损坏的 JSON、非对象补丁或记录、无效摘要和读写失败都返回 `1`，不覆盖原记录。命令不核验批准真实性、不自动推断阶段或追加历史。
+
+控制目录尚未生成、旧二进制缺少此命令或归档已移除二进制时，在 `KIT_DIR` 运行 `go run ./cmd/coordctl delivery-update` 并传相同参数，不重建控制目录或覆盖活跃二进制。快照和补丁放在临时目录，用后清理。接入旧写入方式前先停止旧协调者和脚本；确认无人打开或使用后才删除 `.delivery.lock` 等旧锁，CLI 不自动删除它们。所有写入者必须切换到该命令，直接写文件仍能绕过文件锁。
 
 ### status：检查整体交付和恢复位置
 
@@ -131,7 +164,7 @@ CLI 检查证据字段非空，不检查 Git 修订是否存在、测试是否�
 
 `result` 包含 `commit` 字符串、`validation` 字符串数组和 `handoff` 字符串。初始化时用 `status` 检查任务图结构；路径是否属于授权范围仍由协调者核对。
 
-整体阶段、文档确认和当前交付修订保存在协调者维护的 `delivery.json` 中，不属于 CLI 任务格式。`status` 只读这些记录，现有需求的材料位置及版本 1 用法保持有效，无需迁移状态。
+整体阶段、文档确认和当前交付修订保存在协调者通过 `delivery-update` 维护的 `delivery.json` 中，不属于 CLI 任务格式。`status` 只读这些记录，现有需求的材料位置及版本 1 用法保持有效，无需迁移状态。
 
 ## 输出与退出码
 

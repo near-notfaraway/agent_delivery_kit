@@ -16,11 +16,36 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: coordctl <claim|complete|context|decide|skip|status|summary> [flags]")
+		fmt.Fprintln(stderr, "usage: coordctl <claim|complete|context|decide|delivery-update|skip|status|summary> [flags]")
 		return 2
 	}
 
 	switch args[0] {
+	case "delivery-update":
+		flags := flag.NewFlagSet("delivery-update", flag.ContinueOnError)
+		flags.SetOutput(stderr)
+		delivery := flags.String("delivery", "", "path to delivery JSON")
+		patchPath := flags.String("patch", "", "path to JSON merge patch")
+		expected := flags.String("expected-sha256", "", "SHA-256 of the read snapshot, or absent for creation")
+		if err := flags.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if *delivery == "" || *patchPath == "" || *expected == "" || flags.NArg() != 0 {
+			fmt.Fprintln(stderr, "usage: coordctl delivery-update --delivery <path> --patch <path> --expected-sha256 <digest|absent>")
+			return 2
+		}
+		patch, err := os.ReadFile(*patchPath)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if err := control.UpdateDelivery(*delivery, patch, *expected); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "updated delivery %s\n", *delivery)
+		return 0
+
 	case "claim":
 		flags := flag.NewFlagSet("claim", flag.ContinueOnError)
 		flags.SetOutput(stderr)

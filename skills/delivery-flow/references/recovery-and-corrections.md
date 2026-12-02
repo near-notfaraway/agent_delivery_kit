@@ -1,6 +1,6 @@
 # 当前交付修订、恢复与返工
 
-以下是协调者的记录约定，不新增 CLI 命令或 version 1 任务状态。已有 `project.json`、任务 `result` 和 `decisions.jsonl` 的语义保持不变。
+以下是协调者的记录约定，不改变 version 1 任务状态。整体记录通过 [统一写入入口](delivery-records.md) 更新；已有 `project.json`、任务 `result` 和 `decisions.jsonl` 的语义保持不变。
 
 ## 1. 历史任务与当前交付
 
