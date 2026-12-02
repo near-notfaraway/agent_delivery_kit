@@ -1,6 +1,6 @@
 ---
 name: technical-design
-description: Build technical designs from confirmed requirements and verified code. Use for solution design, design revisions, or integration documents. Not for implementation or code review.
+description: Internal Agent Delivery Kit design stage. Read when the Kit routes design work or the user explicitly requests this stage. Produces or revises a technical design from confirmed requirements and verified code.
 ---
 
 # 技术方案设计与评审
@@ -9,15 +9,15 @@ description: Build technical designs from confirmed requirements and verified co
 
 ## 调用范围与阶段边界
 
-按 [delivery-flow 的入口判定](../delivery-flow/SKILL.md#2-定位交付入口并判定新建或恢复)定位本次 `requirement.md`，读取整稿确认版本、范围及移交设计的待核查事项。缺少有效需求确认时，先按[需求分析](../requirement-analysis/SKILL.md)整理或补全需求稿；期间可核查必要事实，确认后再开始设计。
+完整交付中沿用协调者核实的需求入口；单独设计时使用本次指定的 `requirement.md`，不启动或恢复整体交付。读取需求整稿确认版本、范围及移交设计的待核查事项。缺少有效需求确认时，先按[需求分析](../requirement-analysis/SKILL.md)整理或补全需求稿；期间可核查必要事实，确认后再开始设计。
 
 本 Skill 的职责终点是技术评审稿及其真实评审状态。确认后的执行由协调者按有效授权继续，不因技术方案确认自动获得开发、分支或控制目录写入权。
 
-由 mainAgent 直接执行或委派给通用/专业 subAgent，输入输出、路径和 writer 遵循 [委派约定](../delivery-flow/references/agent-delegation.md)。受委派时将业务选择与整稿确认请求返回 mainAgent；下文的用户对话由 mainAgent 组织，实际反馈按分配的文档范围写回。用户直接使用本 Skill 时可直接澄清，不自动获得整体协调权。
+由 mainAgent 直接执行或委派给通用/专业 subAgent。受委派者读[写入与状态边界](../delivery-flow/references/agent-delegation.md#3-保持写入与状态边界)及其第 4 节中与方案正文、来源和返回结果有关的规则，将业务选择与整稿确认请求返回 mainAgent；下文的用户对话由 mainAgent 组织，实际反馈按分配的文档范围写回。用户直接使用本 Skill 时可直接澄清，不自动获得整体协调权。
 
 ## 1. 恢复材料、版本和边界
 
-读取工作区指令、本次需求正文、已核实的当前方案与评审结论，以及按 [来源材料管理](../delivery-flow/references/source-materials.md) 登记的参考输入。分别提取本次文档版本/确认和来源版本/用途，明确保存位置、仓库职责、分支约定及当前阶段；参考方案是设计输入，不自动成为当前 design.md。
+读取工作区指令、本次需求正文、已核实的当前方案与评审结论，以及按 [来源材料管理](../_shared/references/source-materials.md) 登记的参考输入。分别提取本次文档版本/确认和来源版本/用途，明确保存位置、仓库职责、分支约定及当前阶段；参考方案是设计输入，不自动成为当前 design.md。
 
 沿用已有名称、版本约定和授权位置，不自行换名、创建分支或要求用户重复提供能查到的资料。文档基线变化时记录影响，不把旧方案的确认扩展到新版本。
 
@@ -27,9 +27,9 @@ description: Build technical designs from confirmed requirements and verified co
 
 只处理当前需求相关内容，不为了凑章节扩大功能、仓库或基础设施范围。真实业务材料保存在授权需求位置；公共 Skill、模板和示例只保留通用规则，不复制内部资料、链接、私有路径、代码、账号或凭证。
 
-遵循 [产物管理](../delivery-flow/references/artifact-management.md)，沿用需求目录中的唯一 `design.md` 并引用已有来源。详细设计集中在同一文件中，外部对接材料仅按实际需要生成并说明用途，不每轮另建评审副本或调研报告。纯文档阶段不为布局创建 attempt/runtime，确认记录由协调者按执行门禁管理。
+确定产物时读[产物分类](../_shared/references/artifact-management.md#1-创建前先分类)中与人工评审正文、实际来源和对接材料有关的规则，沿用需求目录中的唯一 `design.md` 并引用已有来源。详细设计集中在同一文件中，外部对接材料仅按实际需要生成并说明用途，不每轮另建评审副本或调研报告。纯文档阶段不为布局创建 attempt/runtime，确认记录由协调者按执行门禁管理。
 
-方案的文档职责与同步边界按[整体交付记录](../delivery-flow/references/delivery-records.md)执行。
+文档 writer 按[唯一正文](../_shared/references/document-sync.md#唯一正文)维护方案，核对正文和同步范围。关联了线上文档时，在更新正文、文档状态或整稿确认前读[关联、同步与回读](../_shared/references/document-sync.md#关联同步与回读)，按该节执行并返回实际结果。
 
 ## 2. 围绕需求核查现有实现
 
@@ -105,7 +105,7 @@ description: Build technical designs from confirmed requirements and verified co
 
 ## 7. 输出前润色
 
-按[需求与方案交稿前的润色](../delivery-flow/references/document-editing.md)处理评审正文和详细设计。
+按[需求与方案交稿前的润色](../_shared/references/document-editing.md)处理评审正文和详细设计。
 
 ## 8. 检查与交付
 

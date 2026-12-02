@@ -1,17 +1,17 @@
 ---
 name: delivery-review
-description: Review milestone, task, or correction diffs against confirmed designs and bind validation to the reviewed revision. Use for milestone reviews and task handoffs. Not for implementation or publishing.
+description: Internal Agent Delivery Kit review stage. Read when the Kit routes a milestone, task, or correction review, or the user explicitly requests this Kit stage. Binds the actual diff, confirmed design, and validation evidence. Do not auto-select for generic code review.
 ---
 
 # 交付评审
 
 对一个里程碑、完整任务或一项修复形成可供用户审阅的具体结果：实际改动、方案一致性、问题复核、验证与限制。协调者核验授权和结果，编码 writer 执行获授权的提交与 `complete`；本 Skill 仅负责评审。
 
-可由 mainAgent 或通用/专业评审 subAgent 执行，输入输出、冻结范围与 writer 遵循 [委派约定](../delivery-flow/references/agent-delegation.md)。受委派时反馈、提交授权和例外请求交回 mainAgent。角色名称不证明独立性，编码者使用本 Skill 自检须如实标注。
+可由 mainAgent 或通用/专业评审 subAgent 执行。受委派者读[写入与状态边界](../delivery-flow/references/agent-delegation.md#3-保持写入与状态边界)及其第 4 节中与评审、验证及返回结果有关的规则，反馈、提交授权和例外请求交回 mainAgent。角色名称不证明独立性，编码者使用本 Skill 自检须如实标注。
 
 ## 1. 确定审阅范围
 
-读取适用仓库规则、确认需求/方案、任务 `context`、有效决策和已有 Review。已存在交付时还读取 [当前交付修订](../delivery-flow/references/recovery-and-corrections.md)，不能只依赖 `context` 中的历史上游提交。
+读取适用指令、确认需求/方案、任务 `context`、有效决策和已有 Review。已存在交付时，读[历史任务与当前交付](../delivery-flow/references/recovery-and-corrections.md#1-历史任务与当前交付)的修订核查规则；评审已完成任务的修复时再读其第 2 节的评审和证据要求。不能只依赖 `context` 中的历史上游提交。
 
 获取基线、HEAD、工作树状态、staged/unstaged diff 及有关未跟踪文件。未提交实现以实际差异审阅；已提交实现以不可变 commit 和父提交审阅，不借用旧 HEAD 表示新代码。
 
@@ -19,7 +19,7 @@ description: Review milestone, task, or correction diffs against confirmed desig
 
 里程碑评审读取已有执行入口中的本轮目标、验收边界、前序通过依据和最终检查时点。首轮以任务基线为准，后续以上一已通过里程碑的固定修订或冻结内容为增量基准，同时核对任务累计 diff 及其对已通过内容的影响；未提交时不以未变化的 HEAD 冒充里程碑基准。
 
-读取 [产物管理](../delivery-flow/references/artifact-management.md)，核对 mainAgent 分配的当前入口、attempt、证据及 runtime。默认复用固定输入和已有检查工具，不为每轮评审创建一套整仓副本、freeze 脚本和“最终”报告。
+读[分配位置与组织尝试](../_shared/references/artifact-management.md#2-分配位置与组织尝试)中与本轮证据有关的规则，核对 mainAgent 分配的当前入口、attempt、证据及 runtime。复用或补充冻结材料时读“控制复制、冻结与脚本数量”；需要创建或处理运行资源时再读“临时资源生命周期”。默认复用固定输入和已有检查工具。
 
 ## 2. 审查设计一致性和实际缺陷
 
@@ -41,9 +41,9 @@ description: Review milestone, task, or correction diffs against confirmed desig
 
 ## 3. 验证、冻结和例外
 
-Reviewer 按[验证与证据约定](../delivery-flow/references/validation-and-evidence.md)独立核对最终差异、运行条件、结果和例外。输入等价时引用已有证据；有变化、疑点或缺项时，在分配的隔离资源中补验受影响范围。
+Reviewer 按[冻结最小证据](../_shared/references/validation-and-evidence.md#2-冻结最小证据)独立核对最终差异、运行条件和结果；碰到失败、未运行或已有例外时读其第 4 节。输入等价时引用已有证据；有变化、疑点或缺项时，读其第 1 节对应条件，在分配的隔离资源中补验受影响范围。
 
-中间里程碑核验本轮必需检查，列明尚未实施的范围及留待最终检查的项目，不把计划写成已通过；整项任务最终交接满足共用约定的固定修订、依赖/产物、获取解析证据和兼容要求。未提交阶段使用冻结摘要审阅，最终 commit 形成后再核验内容及可消费输入，不要求为评审提前提交或发布。
+中间里程碑核验本轮必需检查，列明尚未实施的范围及留待最终检查的项目。整项任务在未提交时按冻结摘要评审，注明须在提交后补齐的版本、产物或消费证据；待补证据不视为已通过，也不要求为评审提前提交或发布。提交后的内容核验和下游消费验证按[单仓任务执行](../delivery-flow/references/task-execution.md#5-授权提交与完成交接)办理。
 
 ## 4. 形成单任务评审入口
 
@@ -65,11 +65,11 @@ Reviewer 按[验证与证据约定](../delivery-flow/references/validation-and-e
 
 省略 UT 仅用于用户阅读展示。完整增量和累计 diff 的冻结证据仍包含单元测试，Reviewer 仍审查测试变化；评审正文保留测试改动摘要、实际验证结果及失败或限制。只过滤实际单元测试文件，不扩大到业务源码、共享代码或其他测试类型；用户要求查看单测时提供对应或完整 diff。
 
-冻结哈希、Agent/owner 标识、执行条件、资源处理、批准依据及必要历史按所属验证、授权或证据入口集中记录；评审正文及交接记录仅放决定所需摘要和引用，不另建读取清单或复制完整明细表。材料准入和盘点统一按 [产物管理](../delivery-flow/references/artifact-management.md) 执行。当前结论、Review 范围和会影响用户决定的遗留事项仍需简明可见。源码链接使用可阅读的文件链接和函数名称，不使用 IDE 行号片段或 HTML 锚点。
+冻结哈希、Agent/owner 标识、执行条件、资源处理、批准依据及必要历史按所属验证、授权或证据入口集中记录；评审正文及交接记录仅放决定所需摘要和引用，不另建读取清单或复制完整明细表。当前结论、Review 范围和会影响用户决定的遗留事项仍需简明可见。源码链接使用可阅读的文件链接和函数名称，不使用 IDE 行号片段或 HTML 锚点。
 
 交审前，协调者检查：用户仅阅读正文概览就能回答“改了什么、解决什么问题、去哪里看代码”；表格与本次完整 diff 一致，重要失败和限制没有遗漏。达不到时先改写说明，再请求 Review，不能只发送评审路径、哈希和通过请求。此约定也适用于会话中的交审消息；mainAgent 的具体展示流程通过 delivery-flow 引用本节。
 
-形成结论前按产物管理核查交接材料。缺项交回对应 writer；可审阅时立即返回协调者，由其组织用户 Review 和授权。
+形成结论前按[交接材料核查](../_shared/references/artifact-management.md#5-交接材料核查)盘点本轮材料与证据。缺项交回对应 writer；可审阅时立即返回协调者，由其组织用户 Review 和授权。
 
 返回下列实际结论之一：
 

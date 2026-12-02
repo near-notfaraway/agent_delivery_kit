@@ -1,6 +1,6 @@
 ---
 name: requirement-analysis
-description: Turns source requirements into reviewable business rules and acceptance criteria. Invoke when users ask to analyze, clarify, confirm, or revise requirements before technical design.
+description: Internal Agent Delivery Kit requirements stage. Read when the Kit routes requirements analysis or the user explicitly requests this stage. Turns source material into reviewable business rules and acceptance criteria without starting design or implementation.
 ---
 
 # 需求分析与澄清
@@ -11,11 +11,11 @@ description: Turns source requirements into reviewable business rules and accept
 
 本 Skill 的职责终点是需求稿及其真实评审状态。需求确认后的阶段由协调者在实际授权范围内继续；本 Skill 不编写技术方案、实现代码或初始化执行控制。
 
-由 mainAgent 直接执行或委派给通用/专业 subAgent，输入输出、路径和 writer 遵循 [委派约定](../delivery-flow/references/agent-delegation.md)。受委派时将业务问题与整稿确认请求返回 mainAgent；下文的用户对话由 mainAgent 组织，再由指定文档 writer 写回实际结论。用户直接使用本 Skill 时可直接澄清，不自动获得整体协调权。
+由 mainAgent 直接执行或委派给通用/专业 subAgent。受委派者读[写入与状态边界](../delivery-flow/references/agent-delegation.md#3-保持写入与状态边界)及其第 4 节中与需求正文、来源和返回结果有关的规则，将业务问题与整稿确认请求返回 mainAgent；下文的用户对话由 mainAgent 组织，再由指定文档 writer 写回实际结论。用户直接使用本 Skill 时可直接澄清，不自动获得整体协调权。
 
 ## 1. 恢复输入和授权边界
 
-读取工作区指令，按 [delivery-flow 的入口判定](../delivery-flow/SKILL.md#2-定位交付入口并判定新建或恢复)区分本次需求稿和参考资料，核验可沿用的版本与确认范围。
+读取工作区指令，区分本次需求稿和参考资料，核验可沿用的版本与确认范围。完整交付中沿用协调者按 [delivery-flow 的入口判定](../delivery-flow/SKILL.md#2-定位交付入口并判定新建或恢复)核实的需求身份；单独整理需求时，只核对本次指定的正文、参考材料和已有确认，不启动或恢复整体交付。
 
 从已分类材料提取：
 
@@ -31,11 +31,11 @@ description: Turns source requirements into reviewable business rules and accept
 
 遵守用户授权和工作区规则。真实业务材料只保存在授权的需求位置；公共 Skill、模板和示例只保留通用规则，不复制内部需求、链接、私有路径、代码、账号或凭证。
 
-产物位置和当前入口按 [产物管理](../delivery-flow/references/artifact-management.md)。默认只维护 requirement.md；来源登记、原文收录及已有索引按 [来源材料管理](../delivery-flow/references/source-materials.md) 返回协调者，获分配来源写入范围时可执行该部分收录，不自行另建接入报告或资源清单。纯文档阶段不要求 attempt/runtime。
+确定产物时读[产物分类](../_shared/references/artifact-management.md#1-创建前先分类)中与人工评审正文和本次来源有关的规则。默认只维护 `requirement.md`；有参考来源时，按[来源材料管理](../_shared/references/source-materials.md)核对本次收录、保存和交接要求，向协调者返回来源登记、必要原文及已有索引。获分配来源写入范围时可收录，不自行另建接入报告或资源清单。纯文档阶段不要求 attempt/runtime。
 
 ## 2. 阅读原始材料
 
-从来源索引定位固定版本，实际读取与需求有关的正文、表格、评论和附件。读取与留存按[来源材料管理](../delivery-flow/references/source-materials.md)执行；影响范围或验收的缺口进入澄清。
+从来源索引定位固定版本，实际读取与需求有关的正文、表格、评论和附件。读取与留存按[来源材料管理](../_shared/references/source-materials.md)执行；影响范围或验收的缺口进入澄清。
 
 提取背景、业务目标、用户场景、本期范围、明确排除项、业务约束和验收条件。按依据区分：
 
@@ -52,9 +52,11 @@ description: Turns source requirements into reviewable business rules and accept
 
 问题、结论和确认都写在需求稿内。独立整理需求不要求创建交付状态；完整交付中的整体记录由协调者维护。
 
+文档 writer 按[唯一正文](../_shared/references/document-sync.md#唯一正文)维护当前稿。关联了线上文档时，在更新正文、文档状态或整稿确认前读[关联、同步与回读](../_shared/references/document-sync.md#关联同步与回读)，按该节执行并返回实际结果。
+
 文档保留需求名称、输入来源、来源版本、实际读取范围、本次文档版本、更新日期和 `待澄清 / 待确认 / 已确认` 状态。有来源索引时引用该入口及关键来源名称/版本，不重复维护完整清单。正文表达当前有效规则；历史结论放在附录 A，注明效力及替代事项；修订与评审记录放在附录 B。
 
-新稿整理中或仍有影响需求确认的关键问题时使用“待澄清”；稿件就绪、关键问题已解决但缺少整稿确认时使用“待确认”；只有当前整稿存在真实版本和范围确认时使用“已确认”。技术设计或执行配置的待核查事项不自动阻止需求确认，按第 6 节记录所属阶段和影响。局部答复不改变整稿状态。使用 delivery-flow 时，由协调者按 [整体交付记录](../delivery-flow/references/delivery-records.md) 同步文档状态与确认版本。
+新稿整理中或仍有影响需求确认的关键问题时使用“待澄清”；稿件就绪、关键问题已解决但缺少整稿确认时使用“待确认”；只有当前整稿存在真实版本和范围确认时使用“已确认”。技术设计或执行配置的待核查事项不自动阻止需求确认，按第 6 节记录所属阶段和影响。局部答复不改变整稿状态。使用 delivery-flow 时，由协调者按[文档状态与版本](../delivery-flow/references/delivery-records.md#文档状态与版本)同步文档状态与确认版本。
 
 沿用模板的主章节。保留「背景与目标」，分别说明当前问题和本次目标；「范围与边界」写清包含项、排除项和参与方职责。按适用性填写系统约束、非功能要求、待确认事项及完成条件，不为填表重复正文。
 
@@ -84,13 +86,13 @@ description: Turns source requirements into reviewable business rules and accept
 
 收到反馈后直接更新已授权的需求文档。区分业务规则、范围、验收和表达方式的变化，保持场景名称和已有引用可追溯，更新版本及真实 Review 记录。既有文档不因模板更新强制迁移。
 
-已有技术方案或外部对接材料时，识别受影响契约并按授权同步；涉及新的产品语义时记录待确认状态。直接更新唯一需求正文，关联线上文档时按[整体交付记录](../delivery-flow/references/delivery-records.md)同步并回读，返回实际版本及同步结果；由协调者维护确认记录和受影响执行说明，不生成全文快照或直接修改活跃执行状态。
+已有技术方案或外部对接材料时，识别受影响契约并按授权同步；涉及新的产品语义时记录待确认状态。直接更新唯一需求正文，关联线上文档时按第 3 节处理；由协调者维护确认记录和受影响执行说明，不生成全文快照或直接修改活跃执行状态。
 
 已确认需求的范围、规则或验收变化时，保留历史批准并标明受影响范围；存在关键问题则回到“待澄清”，问题已解决但修订稿尚未确认则使用“待确认”。仅调整表达或布局且核实与获批内容等价时，保留有效确认及其版本，不重复请求相同批准。
 
 ## 6. 输出前润色
 
-按[需求与方案交稿前的润色](../delivery-flow/references/document-editing.md)处理当前需求稿，再检查以下内容。
+按[需求与方案交稿前的润色](../_shared/references/document-editing.md)处理当前需求稿，再检查以下内容。
 
 ## 7. 检查与交付
 

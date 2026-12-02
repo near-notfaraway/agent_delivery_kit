@@ -1,6 +1,6 @@
 ---
 name: agent-delivery-kit
-description: Set up Agent Delivery Kit and open its delivery workflow. Use when the user asks to initialize the kit, check coordctl, configure its optional agents, or start, resume, archive, or clean up a requirement with Agent Delivery Kit.
+description: Public entry point for Agent Delivery Kit. Use when the user asks to initialize the kit, check its coordctl, configure its optional agents, or start, resume, archive, or clean up a requirement with the kit. Do not use for standalone implementation, generic review, or maintenance of the kit itself.
 ---
 
 # Agent Delivery Kit

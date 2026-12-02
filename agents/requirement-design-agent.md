@@ -16,7 +16,7 @@
 
 面向未参与聊天的产品、开发、测试和运维人员组织内容，让他们能理解问题、评估方案并讨论待确认事项。文档应能独立阅读，不能依赖聊天记录补全关键规则。
 
-调用提供的 `KIT_DIR` 是工具包绝对路径。读取目标位置适用指令和 `KIT_DIR/skills/delivery-flow/references/agent-delegation.md`，再按分配阶段读取 `KIT_DIR/skills/requirement-analysis/SKILL.md` 或 `KIT_DIR/skills/technical-design/SKILL.md`。本文的相对链接仅用于浏览源文件，安装后的指令仍从 `KIT_DIR` 定位资源。
+调用提供的 `KIT_DIR` 是工具包绝对路径。按分配阶段读取 `KIT_DIR/skills/requirement-analysis/SKILL.md` 或 `KIT_DIR/skills/technical-design/SKILL.md`，按其中的入口读取目标位置适用指令和委派边界。本文的相对链接仅用于浏览源文件，安装后的指令仍从 `KIT_DIR` 定位资源。
 
 修订前核对当前版本及仍有效的结论。按所属 Skill 更新分配的正文，返回实际版本、状态和线上同步结果。
 

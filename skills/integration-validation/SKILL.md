@@ -1,19 +1,19 @@
 ---
 name: integration-validation
-description: Validate real cross-repository contracts on fixed commits, locally or after user-defined deployment, and coordinate stepwise results and defect rechecks. Not for unit tests or performing deployment.
+description: Internal Agent Delivery Kit integration stage. Read when the Kit routes cross-repository acceptance or defect rechecks, or the user explicitly requests this Kit stage. Validates fixed revisions locally or after user-defined deployment. Does not deploy.
 ---
 
 # 集成验收
 
 用固定的当前交付修订贯通真实生产者和消费者，判断确认需求与方案中的整体验收是否成立。输出可复核证据及返工范围，不以本地通过替代目标环境验收。
 
-可由 mainAgent 或通用/专业验收 subAgent 执行，输入输出、固定版本及资源/writer 边界遵循 [委派约定](../delivery-flow/references/agent-delegation.md)。受委派时修复、例外和整体状态请求交回 mainAgent。
+可由 mainAgent 或通用/专业验收 subAgent 执行。受委派者读[写入与状态边界](../delivery-flow/references/agent-delegation.md#3-保持写入与状态边界)及其第 4 节中与验收证据、隔离资源和返回结果有关的规则，修复、例外和整体状态请求交回 mainAgent。
 
 ## 1. 恢复验收范围与交付修订
 
 读取适用规则、确认需求/方案、有效决策、任务证据和当前交付记录。协调者在全部任务 `completed` 或有依据的 `skipped` 后进入最终 `verifying`；已具备前置的局部集成可提前执行，不能因此宣布整体通过。
 
-按[当前修订与恢复约定](../delivery-flow/references/recovery-and-corrections.md)确定每个仓库的验收版本，区分原任务提交与修复后的交付提交。
+按[历史任务与当前交付](../delivery-flow/references/recovery-and-corrections.md#1-历史任务与当前交付)确定每个仓库的验收版本，区分原任务提交与修复后的交付提交；复验修复时再查其第 2 节的影响与复验要求。
 
 验证每个 commit 真实存在、对应 Review/批准和验证齐备，所需依赖/产物可按固定版本获取并被下游解析。列明对应需求验收/模块/验证用例（名称或已有编号）、实际组件、环境与必需外部验收条件。跳过任务仍需证明下游不需要其产物。
 
@@ -22,23 +22,23 @@ description: Validate real cross-repository contracts on fixed commits, locally 
 恢复用户选择的本地验证或部署验证；尚未选择时由协调者询问，不自动替用户决定。两者均为提交后的集成验收，不替代提交前的仓库检查；本地启动仍需满足真实组件、存储及隔离要求，不能等同于 Mock 或只跑单测。
 
 - 本地验证：核对已提交的固定修订、启动方式、依赖和本地测试入口，再执行确认方案；不依赖推送或部署。
-- 部署验证：协调者核验固定提交，按[逐仓推送步骤](../delivery-flow/references/push-delivery.md)完成获授权的前置推送。用户定义部署方式，并自行完成或明确授权 Agent 操作。验收执行者核对构建产物、各运行组件及依赖与本轮提交的对应关系，确认测试环境、入口和权限后才测试。发布单成功或实例 Running 不证明版本对应或业务通过。
+- 部署验证：协调者核验固定提交，需要前置推送时读[推送规则](../delivery-flow/references/push-delivery.md)的通用条件、“验收与交付推送”和“共同步骤”，完成获授权的推送。用户定义部署方式，并自行完成或明确授权 Agent 操作。验收执行者核对构建产物、各运行组件及依赖与本轮提交的对应关系，确认测试环境、入口和权限后才测试。发布单成功或实例 Running 不证明版本对应或业务通过。
 
 用户提供测试方式后，补齐有序步骤、前置资源、预期结果、写入边界和清理/恢复方法，交用户确认再执行；未提供时先自行准备具体方案，再向用户确认实际测试方式和缺项。已有覆盖当前范围的方案与授权直接沿用，不重复确认。自动化和人工方式均可，必须保留同等的修订与结果证据。
 
-路径、方案确认、固定修订、部署证据、逐项结果及缺陷确认按 [整体交付记录](../delivery-flow/references/delivery-records.md) 保存在现有入口。信息不齐只阻塞相应步骤，不能猜测命令、账号或共享资源权限，也不能用部署方式选择推导操作授权。
+验收执行者把固定修订、部署证据、逐项结果及缺陷确认写入分配的验收入口；协调者读[提交后的集成验收记录](../delivery-flow/references/delivery-records.md#提交后的集成验收记录)，同步路径、真实方案确认及各轮入口。信息不齐只阻塞相应步骤，不能猜测命令、账号或共享资源权限，也不能用部署方式选择推导操作授权。
 
 ## 2. 准备隔离且可运行的链路
 
-先按 [验证与证据约定](../delivery-flow/references/validation-and-evidence.md) 核查工具链、初始化、测试副作用、网络/数据库目标和资源归属。使用已交付 commit 的固定源码或产物，不修改活跃工作树、控制状态或真实业务数据。
+先读[执行前核查](../_shared/references/validation-and-evidence.md#1-执行前核查)中与本轮命令、隔离及运行能力有关的规则，核查工具链、初始化、测试副作用、网络/数据库目标和资源归属。使用已交付 commit 的固定源码或产物，不修改活跃工作树、控制状态或真实业务数据。
 
-按 [产物管理](../delivery-flow/references/artifact-management.md) 使用分配的当前入口、attempt 和 runtime，创建前登记资源归属及停止/清理条件。
+按[分配位置与组织尝试](../_shared/references/artifact-management.md#2-分配位置与组织尝试)使用分配的当前入口、attempt 和 runtime；创建运行资源前读其第 4 节，登记资源归属及停止/清理条件。
 
 记录实际框架/编码器、操作系统与架构、时区、相关依赖、配置摘要和启动命令。隔离数据库、集合、账号、端口等按实际需求准备，不机械增加基础设施。
 
 明确真实组件与 Mock 边界、本地和目标环境差异。需要替代服务时说明哪些合同仍经过真实代码，哪些成立条件未验证。没有对应证据不能将模拟权限、存储或部署行为当作目标环境结果。
 
-按共用验证约定为用例选择工具或人工路径。缺少必要真实资源或证据时保留该项待验，继续独立用例，不以工具替换自动批准环境例外。
+需要选择工具或人工路径时，读[运行能力与替代路径](../_shared/references/validation-and-evidence.md#运行能力与替代路径)中相关场景。缺少必要真实资源或证据时保留该项待验，继续独立用例，不以工具替换自动批准环境例外。
 
 ## 3. 贯通真实契约与验收场景
 
@@ -59,21 +59,21 @@ description: Validate real cross-repository contracts on fixed commits, locally 
 
 ## 4. 返工与受影响范围复验
 
-交回协调者的修复需含原因、原任务/仓库、影响合同、下游范围和失败证据。按 [恢复与返工约定](../delivery-flow/references/recovery-and-corrections.md) 默认复用原需求 worktree，保留原任务 `result`，不发明 `reopen` 或直接修改任务图。
+交回协调者的修复需含原因、原任务/仓库、影响合同、下游范围和失败证据。按[已完成任务的修复](../delivery-flow/references/recovery-and-corrections.md#2-已完成任务的修复)默认复用原需求 worktree，保留原任务 `result`，不发明 `reopen` 或直接修改任务图。
 
 按用户确认的范围逐项修复、立即 Review，通过后继续下一项；修复经 [delivery-review](../delivery-review/SKILL.md) 复核、覆盖范围的实际授权和真实提交后，由协调者记录 correction 并更新当前交付修订。集成必须重新读取当前指针及有效决策，使用修复后的版本复验受影响场景。
 
 修复复验沿用所选路径：本地验证在修复提交后启动固定新版本；部署验证在修复提交并获授权推送后，按用户定义方式重新部署，核对新运行版本后再测。不得在旧部署上验证新修复，也不能用修复单测代替原失败场景。逐项关闭缺陷必须有对应修复版本及复验通过证据；仍有问题则继续确认、修复和复验。
 
-未受影响场景的结果复用按[冻结证据约定](../delivery-flow/references/validation-and-evidence.md#2-冻结最小证据)核验等价性。
+未受影响场景的结果复用按[冻结证据约定](../_shared/references/validation-and-evidence.md#2-冻结最小证据)核验等价性。
 
 ## 5. 形成验收结果与清理
 
-使用 [integration_template.md](assets/integration_template.md)，默认 `validation/integration.md`，保留一个当前入口并按产物管理链接关键失败、修复和最终通过。复用多个 attempt 的结果时说明覆盖及源码/配置等价依据，不把部分复验写成全部用例重新执行。沿用已有验收入口，避免每轮生成竞争的最终报告。
+使用 [integration_template.md](assets/integration_template.md)，默认 `validation/integration.md`，按[证据入口与保留](../_shared/references/validation-and-evidence.md#5-证据入口与保留)集中记录；形成或复用固定证据时读其第 2 节，遇到失败、未运行或例外时读第 4 节。链接关键失败、修复和最终通过；复用多个 attempt 的结果时说明覆盖及源码/配置等价依据，不把部分复验写成全部用例重新执行。沿用已有验收入口，避免每轮生成竞争的最终报告。
 
 报告当前固定修订、需求覆盖、真实链路、Mock 边界、通过与未验证范围、例外/延期的真实批准、兼容与必要回退。缺少必需真实环境或外部组件验收时，明确“代码阶段已交付，整体验收待完成”等事实，不能自动缩减验收。
 
-成功、失败或取消后均完成产物管理的生命周期处理和交接核查，结果写入当前验收入口；保留必要证据及仍使用的固定产物。正式工作树、支撑镜像、历史记录、业务数据和外部资源不属于临时清理范围。
+成功、失败或取消后均按[交接材料核查](../_shared/references/artifact-management.md#5-交接材料核查)收尾；有运行资源时按其第 4 节处理，结果写入当前验收入口。保留必要证据及仍使用的固定产物。正式工作树、支撑镜像、历史记录、业务数据和外部资源不属于临时清理范围。
 
 将实际结果、未解决缺陷和必需待验项交给 mainAgent，由其按[整体验收与交付](../delivery-flow/SKILL.md#9-整体验收与交付)核验完成条件并负责收尾。
 

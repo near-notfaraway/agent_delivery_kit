@@ -1,6 +1,6 @@
 # Agent 委派与职责约定
 
-供 `delivery-flow`、阶段 Skills 和可选专业 Agent 共用。这里只约定执行者、输入输出与写入责任；专业步骤以对应 Skill 为准，不新增 CLI 命令、持久化字段或任务状态。
+mainAgent 选择执行者、准备调用时分别读第 1–2 节的适用部分，并在分配写入和收取结果时读第 3–4 节；受委派者读第 3–4 节与自身职责相关的规则。专业步骤以对应 Skill 为准，不新增 CLI 命令、持久化字段或任务状态。
 
 ## 1. 选择执行者
 
@@ -60,13 +60,13 @@ mainAgent 通过宿主实际提供的工具委派；Skill 自身不启动进程�
 | 项目与约束 | `KIT_DIR`、需求根目录 `AGENTS.md` 的绝对路径、业务仓库实际适用的指令及要读取的 Skill/执行材料；明确要求读取，不假设宿主自动继承 |
 | 委派范围 | 当前阶段、本次目标与完成标准；涉及执行时给出任务或稳定 correction ID，以及对应需求验收、模块和验证用例的名称或已有编号 |
 | 单仓里程碑 | 初始划分、本轮名称/目标/验收边界、前序通过依据及最终检查时点；细化与推进按 task-execution.md，评审另注明中间里程碑或整项任务最终范围 |
-| 辅助验证安排 | 实际行为目标、测试 Skill 的包含/排除范围和预期开销；生成代码与纯声明按 validation-and-evidence.md 的对应规则收敛 |
+| 辅助验证安排 | 实际行为目标、测试 Skill 的包含/排除范围和预期开销；生成代码与纯声明按 [validation-and-evidence.md](../../_shared/references/validation-and-evidence.md#生成代码与纯声明改动) 的对应规则收敛 |
 | 材料与基线 | 已核验的本次需求目录及新建/恢复依据；区分当前需求/方案与参考来源，提供来源索引、实际版本/读取范围、唯一正文入口、关联线上 URL 和本次确认依据；评审/验收给出固定修订或未提交冻结摘要 |
 | 仓库边界 | 只读仓库与唯一可修改 worktree、记录基线和占用情况；编码任务另给持久 owner |
 | 状态入口 | 已存在的 `delivery.json`、`project.json`、`execution.md`、coordctl 及当前 Review/验证位置 |
 | 有效决定与授权 | 实际确认、批准、例外及其范围/依据；已有批准不重新请求，也不扩大到新差异 |
 | 可写范围与资源 | 分配的文档/证据入口及唯一 writer、隔离目录/资源、必要工具链与验证条件 |
-| 产物与尝试位置 | 按 artifact-management.md 分配当前证据入口、scope、稳定 attempt ID、历史目录、runtime 目录及保留条件；纯文档阶段可省略不适用项 |
+| 产物与尝试位置 | 按 [artifact-management.md](../../_shared/references/artifact-management.md#2-分配位置与组织尝试) 分配当前证据入口、scope、稳定 attempt ID、历史目录、runtime 目录及保留条件；纯文档阶段可省略不适用项 |
 | 返回与续接 | 返回 mainAgent 的方式，等待确认时的续接安排，完成 CLI 动作由谁执行 |
 
 子 Agent 读取目标位置适用指令、指定 Skill 及必要引用材料。安装后的 prompt 以调用提供的 `KIT_DIR` 定位项目资源；只有仍在本仓库源位置时才能据 prompt 路径定位项目。不能从安装目录的 `../skills/`、终端当前目录或未确认的聊天继承猜测路径。
@@ -75,20 +75,20 @@ mainAgent 通过宿主实际提供的工具委派；Skill 自身不启动进程�
 
 缺少关键输入、Skill 或授权时先定向查找已有材料；仍缺失则返回影响和解除条件，继续不依赖它的部分。文档阶段不要求尚未生成的控制文件，目录或文件存在不证明阶段已完成。
 
-需要生成证据或运行资源的执行者读取 [产物管理](artifact-management.md)，优先使用分配的入口和已有工具。路径缺失时先恢复既有记录，再由 mainAgent 分配；不自行在根目录生成竞争报告、中间状态清单或一次性记录脚本。
+需要生成证据或运行资源的执行者按所在阶段读取[产物管理](../../_shared/references/artifact-management.md)的适用部分，优先使用分配的入口和已有工具。路径缺失时先恢复既有记录，再由 mainAgent 分配；不自行在根目录生成竞争报告、中间状态清单或一次性记录脚本。
 
 ## 3. 保持写入与状态边界
 
 | 对象或动作 | 责任 |
 |---|---|
-| `delivery.json`、整体阶段、确认同步、当前交付指针 | mainAgent 唯一维护，写入方式按 [整体交付记录](delivery-records.md) |
-| 原需求/设计、来源、对接材料、Review/验证入口 | 本次明确分配的唯一 writer；mainAgent 同时安排关联线上正文的 writer，更新后按整体交付记录同步并回读，不并发代写受委派材料 |
+| `delivery.json`、整体阶段、确认同步、当前交付指针 | mainAgent 唯一维护，写入方式按 [字段与写入](delivery-records.md#字段与写入) |
+| 原需求/设计、来源、对接材料、Review/验证入口 | 本次明确分配的唯一 writer；mainAgent 同时安排关联线上正文的 writer，由其按[正文同步规则](../../_shared/references/document-sync.md)执行，不并发代写受委派材料 |
 | 业务 worktree、实现和获授权的提交 | 当前唯一编码 writer，范围不超过委派与实际授权 |
 | `context` / `summary` | 可按职责只读；读取历史 context 后仍核对当前交付修订和有效批准 |
 | `claim` / `complete` | 默认由编码 writer 以分配/恢复的持久 owner 执行；mainAgent 核验结果并负责后续调度 |
-| `decide` | 由 mainAgent 或获分配的编码执行者调用，重试前核查稳定决策 ID；审批和文档同步由 mainAgent 处理 |
+| `decide` | 由 mainAgent 或获分配的编码执行者调用，重试前核查稳定决策 ID；mainAgent 组织审批、安排正文 writer 并登记实际批准和同步结果；正文同步与回读由指定 writer 按上表执行 |
 | `skip` | 由 mainAgent 核验条件与下游影响后执行 |
-| 逐仓推送 | 由 mainAgent 按[逐仓推送步骤](push-delivery.md)执行；阶段 subAgent 不自行推送 |
+| 逐仓推送 | 仅在实际需要时，由 mainAgent 读取[逐仓推送步骤](push-delivery.md)对应场景及“共同步骤”；阶段 subAgent 不自行推送 |
 
 评审和验收 subAgent 不执行任务状态变更或业务提交，只写分配的证据与隔离验证资源。编码者可使用 `delivery-review` 做自检，但不能把自己的自检称为独立审查；mainAgent 按评审 Skill 核验并安排所需复核。
 

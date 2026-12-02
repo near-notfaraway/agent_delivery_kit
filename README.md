@@ -63,7 +63,7 @@ npx skills add near-notfaraway/agent_delivery_kit --skill agent-delivery-kit -g
 
 > 用 `agent-delivery-kit` Skill 初始化。
 
-Skill 会在首次初始化时将完整工具包检出到 `~/.local/share/agent-delivery-kit`，再编译并试运行 `coordctl`。如果已有本地检出，可以在初始化时指定目录。默认使用通用 Agent；想配置需求设计、评审或验收 Agent 时，在同一轮告诉它。各阶段 Skills 由交付流程从工具包中按需读取。
+Skill 会在首次初始化时将完整工具包检出到 `~/.local/share/agent-delivery-kit`，再编译并试运行 `coordctl`。如果已有本地检出，可以在初始化时指定目录。默认使用通用 Agent；想配置需求设计、评审或验收 Agent 时，在同一轮告诉它。`delivery-flow` 和各阶段 Skills 由 Agent 从工具包中按需读取，无需另行安装。如果只需要某个阶段，可以在同一工具包检出中直接读取对应的 `SKILL.md`，按该阶段的输入和授权执行；`skills/_shared/` 中的参考资料随工具包提供，按需读取。
 
 ### 3. 启动或续接需求
 
@@ -100,7 +100,7 @@ Skill 会在首次初始化时将完整工具包检出到 `~/.local/share/agent-
 
 恢复已有需求时沿用原材料位置。真实需求材料和本地状态不应提交到工具包的公开仓库。
 
-文档版本、确认依据及关联线上正文的同步方式见[整体交付记录](skills/delivery-flow/references/delivery-records.md)。归档保留最新需求、方案、最终报告和必要交付证据。
+正文维护、线上同步和回读见[正文同步规则](skills/_shared/references/document-sync.md)；协调者登记实际版本、确认依据和同步结果见[整体交付记录](skills/delivery-flow/references/delivery-records.md#文档状态与版本)。归档保留最新需求、方案、最终报告和必要交付证据。
 
 ## 使用边界
 
@@ -115,13 +115,13 @@ Skill 会在首次初始化时将完整工具包检出到 `~/.local/share/agent-
 | 文档 | 用途 |
 |---|---|
 | [agent-delivery-kit](skills/agent-delivery-kit/SKILL.md) | 首次配置、新建、续接或收尾需求的用户入口 |
-| [delivery-flow](skills/delivery-flow/SKILL.md) | 完整交付、调度、跨会话恢复与收尾入口 |
+| [delivery-flow](skills/delivery-flow/SKILL.md) | 工具包内部的交付协调指令，按当前阶段调度、恢复或收尾 |
 | [requirement-analysis](skills/requirement-analysis/SKILL.md) / [需求模板](skills/requirement-analysis/assets/requirement_template.md) | 需求整理与确认 |
 | [technical-design](skills/technical-design/SKILL.md) / [方案模板](skills/technical-design/assets/design_template.md) | 技术设计与方案评审 |
 | [repository-preparation](skills/repository-preparation/SKILL.md) | 基线核查与 worktree 准备 |
 | [delivery-review](skills/delivery-review/SKILL.md) / [integration-validation](skills/integration-validation/SKILL.md) | 单任务评审与跨仓库验收 |
 | [Agent 委派与可选角色配置](skills/delivery-flow/references/agent-delegation.md) | 执行者职责、调用输入与专业角色配置 |
-| [验证与证据](skills/delivery-flow/references/validation-and-evidence.md) / [产物管理](skills/delivery-flow/references/artifact-management.md) | 验证标准、替代路径与资源管理 |
+| [验证与证据](skills/_shared/references/validation-and-evidence.md) / [产物管理](skills/_shared/references/artifact-management.md) | 验证标准、替代路径与资源管理 |
 | [交付收尾](skills/delivery-flow/references/delivery-closeout.md) | 完成依据、材料保留、仓库及过程材料清理、最终报告与归档核验 |
 | [CLI 文档](docs/cli.md) | 命令、控制文件字段、输出和退出码 |
 
@@ -168,7 +168,7 @@ Skill 会在首次初始化时将完整工具包检出到 `~/.local/share/agent-
 }
 ```
 
-初始 `summary` 的 `ready` 列表只有 `api`。API 任务认领、实现、验证、评审并获提交授权后，提交获批内容，再用真实修订和验证结果执行 `complete`。CLI 保存的任务字段片段如下，尖括号内容需替换为真实值：
+初始 `summary` 的 `ready` 列表只有 `api`。API 任务认领、实现、验证、评审并获提交授权后，先提交获批内容并核对提交与评审差异一致，再验证 SDK 能获取并解析该提交对应的固定依赖，最后持真实修订、验证和交接证据执行 `complete`。CLI 保存的任务字段片段如下，尖括号内容需替换为真实值：
 
 ```json
 {
