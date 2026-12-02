@@ -26,6 +26,4 @@ description: Set up Agent Delivery Kit and open its delivery workflow. Use when 
 
 实际读取已核验工具包目录中的 `skills/delivery-flow/SKILL.md`。以工具包根目录的绝对路径作为 `KIT_DIR`，传递用户的需求、涉及仓库或原需求目录。由 `delivery-flow` 辨别新建和恢复、核对已有效的确认及授权，并按当前阶段读取仓库内的其他 Skills。
 
-正常启动或续接不重复安装、配置角色或试编译。正式任务交付使用需求独立的 `coordctl`：新需求在执行准备阶段构建，已有需求按恢复约定检查并沿用其二进制。整体记录从初始化起统一通过 `delivery-update` 写入，可用 CLI 的选择按 [整体交付记录](../delivery-flow/references/delivery-records.md)；不因缺少该命令退回直接写文件。仅选择本 Skill 不构成需求、方案、提交或发布授权。
-
-用户指定已完成需求并要求报告、归档或清理时，交给 delivery-flow 的收尾阶段，沿用原入口和已有授权；不为清理重建需求 CLI、准备仓库或启动任务，整体记录仍使用上述统一写入入口。
+正常启动或续接不重复安装、配置角色或试编译。用户只要求为已完成需求补报告、归档或清理时，转入原需求的收尾阶段。仅选择本 Skill 不构成需求、方案、提交或发布授权。

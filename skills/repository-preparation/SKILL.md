@@ -42,7 +42,7 @@ git -C "$SOURCE_REPO" worktree add -b "$BRANCH" "$WORKTREE_PATH" "$BASE_COMMIT"
 
 分支已存在且未占用时，验证需求身份、历史与记录基线后执行 `git worktree add "$WORKTREE_PATH" "$BRANCH"`。目标 worktree 已存在时，核对真实源仓库、分支、基线、HEAD、未提交代码和占用者后复用，不再次创建。
 
-需求内修复默认复用原需求分支/worktree，包括任务已完成后的修复。先确认旧写入者已停止、没有活跃验证占用和未处理的他人修改，按 [恢复与返工约定](../delivery-flow/references/recovery-and-corrections.md) 续接。只在实际并发、基线或隔离需要成立时另建目录，说明理由和修订关系。
+需求内修复默认复用原工作区；已完成任务的续接和归档后重建按[恢复与返工约定](../delivery-flow/references/recovery-and-corrections.md)判断。
 
 非 Git 源目录、身份不符的非空目标、分支被其他 worktree 占用或基线不能证明时保存冲突，不使用 `--force`、删除目录、重置分支或初始化 Git 来绕过。
 
@@ -58,7 +58,7 @@ git -C "$SOURCE_REPO" worktree add -b "$BRANCH" "$WORKTREE_PATH" "$BASE_COMMIT"
 
 ## 5. 交付准备结果
 
-使用 [preparation_template.md](assets/preparation_template.md) 形成一个准备入口，默认 `validation/preparation.md`；已有入口继续使用。记录各仓库的源路径、ref/commit、需求分支、worktree、实际 HEAD、确认依据、工具链与阻塞，不机械生成逐仓库副本。
+按[仓库准备模板](assets/preparation_template.md)将各仓结果汇总到现有入口，默认 `validation/preparation.md`。
 
 部分成功逐仓保存，重试只处理未完成部分。所有授权修改仓库的来源、基线、分支、worktree 与写入占用均核验成功后，返回“仓库就绪”；该结论不表示测试或验收通过。执行环境缺口单独列明受影响任务及解除条件，协调者按 delivery-flow 第 3 节决定状态。
 

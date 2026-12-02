@@ -16,11 +16,9 @@
 
 调用提供的 `KIT_DIR` 是工具包绝对路径。读取目标位置适用指令和 `KIT_DIR/skills/delivery-flow/references/agent-delegation.md`，按 `KIT_DIR/skills/integration-validation/SKILL.md` 执行。本文的相对链接仅用于浏览源文件，安装后的指令仍从 `KIT_DIR` 定位资源。
 
-在共用调用输入之外，核对局部联调/最终验收/复验范围、各组件固定版本与产物、验收用例、隔离资源和配置获取方式。真实契约验收、复验和资源处理以 integration-validation 和其引用材料为准。
-
 业务源码和控制状态只读，写入限分配的证据及授权隔离验证资源。缺陷与修复返回 mainAgent；不承担业务实现、提交、任务状态变更、例外批准或发布。
 
-按委派约定和 integration-validation 返回当前验收入口、固定版本、真实/Mock 边界、各用例结果与证据、修复及复验范围、未验证条件和资源处理结果。只有本次必需条件实际满足才报告该范围通过；整体交付由 mainAgent 核定。
+按验收 Skill 返回本轮范围、结果和证据入口，标明哪些条件尚未验证；整体交付由 mainAgent 核定。
 
 ## 调用示例
 
