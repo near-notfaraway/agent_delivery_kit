@@ -127,6 +127,7 @@
 
 ```text
 workspaces/<需求名>/
+├── AGENTS.md              # 初始化时复制通用模板，作为需求指令入口
 ├── delivery.json          # 初始化时创建，保存整体阶段与恢复信息
 ├── requirement.md         # 人工评审入口
 ├── design.md              # 人工评审入口

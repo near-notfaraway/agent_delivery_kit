@@ -9,7 +9,7 @@ description: Coordinate analysis, design review, worktrees, and multi-agent deli
 
 ## 1. 确认本次请求与执行边界
 
-- 遵守宿主及实际读写位置的适用指令，核对目标仓库的 `AGENTS.md`（如有）。本文件是需求交付入口。
+- 遵守宿主及实际读写位置的适用指令，读取需求目录及目标仓库各自的 `AGENTS.md`（如有）。需求入口按第 2 节准备；工具包根目录的开发规则仅用于工具包自身维护。本文件是需求交付入口。
 - 定位本 Skill 所属项目的绝对路径 `KIT_DIR`，确认 `cmd/coordctl`、`templates/` 和五个阶段 Skill 存在。Skill 是要实际读取的指令文件；缺失时先定向查找，仍找不到则记录受影响阻塞。
 - 按第 2 节核验本次交付入口，再恢复当前阶段与有效确认。参考输入的收录和读取按 [来源材料管理](references/source-materials.md)；来源存档不推进阶段。
 - 按阶段读取 [requirement-analysis](../requirement-analysis/SKILL.md)、[technical-design](../technical-design/SKILL.md)、[repository-preparation](../repository-preparation/SKILL.md)、[delivery-review](../delivery-review/SKILL.md) 和 [integration-validation](../integration-validation/SKILL.md)。
@@ -51,6 +51,18 @@ description: Coordinate analysis, design review, worktrees, and multi-agent deli
 “开发这个需求，之前有需求信息和预调研方案”表示开发意图及参考输入，不等于确认了当前需求和方案。既有批准仅在同一交付、同一版本和实际范围内恢复；用户明确采用并确认旧整稿时，不再重复询问同一批准。整理、重写或补全后发生内容变化，按所属阶段 Skill 记录受影响的确认。
 
 写入前检查父目录和目标位置，冲突目录不得覆盖。初始化或恢复整体记录前，读取 [整体交付记录](references/delivery-records.md)。确认为新建后，以 [delivery.template.json](assets/delivery.template.json) 为基础填写真实名称、绝对路径、已明确的分支、时间和授权依据，初始 `status` 为 `init`，通过 `coordctl delivery-update --expected-sha256 absent` 创建 `delivery.json`。新需求的文档版本按各模板起步，不沿用参考资料的版本号；尚未明确但不影响需求分析的执行配置留到相应阶段核查。
+
+新需求的整体记录创建成功后，将 [AGENTS.template.md](assets/AGENTS.template.md) 原样复制为需求根目录的 `AGENTS.md`，在委派阶段 Agent 前完成。模板只定义通用规则，不填写具体分支、版本、进度或授权。恢复开发时只补缺失文件，已有常规文件直接读取并保留；符号链接或其他类型按路径冲突处理。仅归档或清理旧需求时不补文件，不覆盖业务仓库自身的指令。
+
+```bash
+if [ -e "$DELIVERY_DIR/AGENTS.md" ] || [ -L "$DELIVERY_DIR/AGENTS.md" ]; then
+  test -f "$DELIVERY_DIR/AGENTS.md" && test ! -L "$DELIVERY_DIR/AGENTS.md"
+else
+  cp "$KIT_DIR/skills/delivery-flow/assets/AGENTS.template.md" "$DELIVERY_DIR/AGENTS.md"
+fi
+```
+
+新复制的文件检查退出码和模板内容一致性；已有文件核对适用范围，不要求与模板一致。失败时保留已成功创建的记录，恢复只补未完成步骤；文件存在不代表需求、方案或任务已经获批。交付规则按引用的 Skills 执行，不将需求入口变成第二份执行计划或状态记录。
 
 材料布局见整体交付记录，按阶段和实际需要创建；`requirement.md` / `design.md` 为唯一正文，可分别关联线上文档，更新与同步按整体交付记录执行。执行说明和任务图在仓库全部就绪后生成。恢复沿用原位置，来源、证据与临时资源分别按第 1 节引用的共用约定处理。
 

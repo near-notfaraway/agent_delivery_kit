@@ -12,6 +12,7 @@
 
 | 类别 | 默认位置与产物 | 创建及保留规则 |
 |---|---|---|
+| 需求指令入口 | 需求根目录的 `AGENTS.md` | 新需求初始化时原样复制通用模板，恢复只补缺失文件；不保存动态状态，不覆盖既有或业务仓库指令，归档时保留 |
 | 当前人工评审文档 | 需求根目录的 `requirement.md`、`design.md` | 各保留唯一最新正文，版本、确认与历史遵循所属 Skill；关联线上文档时按[整体交付记录](delivery-records.md)同步 |
 | 整体状态与阶段交付 | 根目录 `delivery.json`、最终 `delivery-report.md` | mainAgent 维护整体状态、当前交付指针和真实批准；任务状态/结果及决策仍由 CLI 管理，不额外维护第二份实时状态清单 |
 | 执行控制 | `control/` 的 execution.md、project.json、decisions.jsonl、bin/coordctl 及实际锁文件 | execution.md 引用最新有效确认正文，维护指令、边界、固定输入和证据入口；不复制正文、阶段流水账或另记批准事实，持久记录和活跃二进制不是临时资源 |

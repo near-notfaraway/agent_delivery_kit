@@ -73,6 +73,8 @@ Skill 会在首次初始化时将完整工具包检出到 `~/.local/share/agent-
 
 > 用 `agent-delivery-kit` Skill 继续处理需求，需求目录 `/absolute/path/to/requirement-directory`。这次继续：……。
 
+新需求初始化时会原样复制[通用 AGENTS 模板](skills/delivery-flow/assets/AGENTS.template.md)到需求根目录，供所有执行者读取。恢复开发只补缺失文件，保留已有需求指令和业务仓库自身的规则；具体状态与授权仍从交付记录读取。
+
 不支持安装 Skill 或临时试用时，可以让 Agent 直接读取 `/absolute/path/to/agent_delivery_kit/skills/agent-delivery-kit/SKILL.md`，再附上初始化、新需求或续接请求。
 
 ### 4. 按阶段评审与确认

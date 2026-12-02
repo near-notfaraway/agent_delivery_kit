@@ -1,6 +1,8 @@
 # Agent Delivery Kit 开发指南
 
-这是一个 Go CLI 和一组交付 Skills。初次接手先看 [README](README.md)；使用工具包交付业务需求时，按 [delivery-flow](skills/delivery-flow/SKILL.md) 和目标仓库的指令执行。
+这是一个 Go CLI 和一组交付 Skills。初次接手先看 [README](README.md)。
+
+本文件只约束工具包自身的代码、Skills、模板和文档维护。需求目录中的交付不套用本文件的工具链和测试要求。
 
 ## 代码结构
 
