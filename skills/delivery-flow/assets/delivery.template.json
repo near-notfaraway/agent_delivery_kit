@@ -14,12 +14,14 @@
   "documents": {
     "requirement": {
       "path": "requirement.md",
+      "online_url": null,
       "version": null,
       "review_status": "not_started",
       "confirmed_version": null
     },
     "design": {
       "path": "design.md",
+      "online_url": null,
       "version": null,
       "review_status": "not_started",
       "confirmed_version": null
@@ -39,13 +41,18 @@
   "control": {
     "directory": null,
     "project": null,
-    "coordctl": null,
-    "baselines": []
+    "coordctl": null
   },
   "agents": [],
   "approvals": [],
   "corrections": [],
   "pushes": [],
+  "integration_validation": {
+    "mode": null,
+    "plan": null,
+    "confirmation": null,
+    "rounds": []
+  },
   "blockers": [],
   "history": [],
   "report": null

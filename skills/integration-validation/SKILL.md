@@ -1,6 +1,6 @@
 ---
 name: integration-validation
-description: Validate real cross-repository contracts using fixed delivery revisions and isolated resources. Use for integration acceptance and correction rechecks. Not for unit tests or deployment.
+description: Validate real cross-repository contracts on fixed commits, locally or after user-defined deployment, and coordinate stepwise results and defect rechecks. Not for unit tests or performing deployment.
 ---
 
 # 集成验收
@@ -16,6 +16,17 @@ description: Validate real cross-repository contracts using fixed delivery revis
 按 [当前修订与恢复约定](../delivery-flow/references/recovery-and-corrections.md)，优先读取 `delivery.json.repositories[].delivery_commit`；缺失时回退相关任务 `result.commit`。原任务提交与修复后的当前交付提交分别保留，不由分支最新 HEAD 推断已交付内容。
 
 验证每个 commit 真实存在、对应 Review/批准和验证齐备，所需依赖/产物可按固定版本获取并被下游解析。列明对应需求验收/模块/验证用例（名称或已有编号）、实际组件、环境与必需外部验收条件。跳过任务仍需证明下游不需要其产物。
+
+### 选择验收路径并确认方案
+
+恢复用户选择的本地验证或部署验证；尚未选择时由协调者询问，不自动替用户决定。两者均为提交后的集成验收，不替代提交前的仓库检查；本地启动仍需满足真实组件、存储及隔离要求，不能等同于 Mock 或只跑单测。
+
+- 本地验证：核对已提交的固定修订、启动方式、依赖和本地测试入口，再执行确认方案；不依赖推送或部署。
+- 部署验证：协调者先核验已提交修订及获授权的推送，记录远端 SHA；用户定义部署方式，并自行完成或明确授权 Agent 操作。验收执行者核对构建产物、各运行组件及依赖与本轮提交的对应关系，确认测试环境、入口和权限后才测试。发布单成功或实例 Running 不证明版本对应或业务通过。
+
+用户提供测试方式后，补齐有序步骤、前置资源、预期结果、写入边界和清理/恢复方法，交用户确认再执行；未提供时先自行准备具体方案，再向用户确认实际测试方式和缺项。已有覆盖当前范围的方案与授权直接沿用，不重复确认。自动化和人工方式均可，必须保留同等的修订与结果证据。
+
+路径、方案确认、固定修订、部署证据、逐项结果及缺陷确认按 [整体交付记录](../delivery-flow/references/delivery-records.md) 保存在现有入口。信息不齐只阻塞相应步骤，不能猜测命令、账号或共享资源权限，也不能用部署方式选择推导操作授权。
 
 ## 2. 准备隔离且可运行的链路
 
@@ -42,13 +53,17 @@ description: Validate real cross-repository contracts using fixed delivery revis
 
 测试数据须经过真实传输。HTTP 请求头可能被规范化，浏览器元素可能在视口外；以实际发送和展示结果修正测试操作。仅当实现违反合同才修业务代码，不能为了错误的夹具或断言改动正确逻辑。
 
-为每个场景记录前置、操作、预期、实际、源修订、结果和关键证据。失败保留其原始结果，定位生产者、消费者、存储或操作问题；先完成独立可验场景，再向协调者交接修复。
+按确认方案逐步执行，每步核对响应、异步终态和相关持久化结果，再继续依赖该结果的步骤；独立场景可并行。为每个场景记录前置、操作、预期、实际、源修订、结果和关键证据，区分通过、失败、未执行及条件缺失。
+
+失败先保留现场并核实原因，区分实现缺陷、测试夹具错误、环境/配置问题和尚未定位的异常，不把每个失败都当成业务代码缺陷。安全允许时完成本轮其余独立场景，再由协调者汇总问题、影响、证据和建议修复范围，请用户确认缺陷及处理安排后修复；已有明确覆盖的安排直接沿用。影响隔离、资源安全或后续证据可靠性的失败立即暂停相关写入，不为完成测试继续扩大影响。
 
 ## 4. 返工与受影响范围复验
 
 交回协调者的修复需含原因、原任务/仓库、影响合同、下游范围和失败证据。按 [恢复与返工约定](../delivery-flow/references/recovery-and-corrections.md) 默认复用原需求 worktree，保留原任务 `result`，不发明 `reopen` 或直接修改任务图。
 
-修复经 [delivery-review](../delivery-review/SKILL.md) 复核、覆盖范围的实际授权和真实提交后，由协调者记录 correction 并更新当前交付修订。集成必须重新读取当前指针及有效决策，使用修复后的版本复验受影响场景。
+按用户确认的范围逐项修复、立即 Review，通过后继续下一项；修复经 [delivery-review](../delivery-review/SKILL.md) 复核、覆盖范围的实际授权和真实提交后，由协调者记录 correction 并更新当前交付修订。集成必须重新读取当前指针及有效决策，使用修复后的版本复验受影响场景。
+
+修复复验沿用所选路径：本地验证在修复提交后启动固定新版本；部署验证在修复提交并获授权推送后，按用户定义方式重新部署，核对新运行版本后再测。不得在旧部署上验证新修复，也不能用修复单测代替原失败场景。逐项关闭缺陷必须有对应修复版本及复验通过证据；仍有问题则继续确认、修复和复验。
 
 按冻结证据判断重验范围：代码、依赖或配置有变化则重验相关场景；纯提交或路径变化且内容、依赖和运行条件等价时，核验并关联已有证据。不能凭“改动很小”复用失败或不等价的结果。
 
@@ -60,6 +75,6 @@ description: Validate real cross-repository contracts using fixed delivery revis
 
 成功、失败或取消后均完成产物管理的生命周期处理和交接核查，结果写入当前验收入口；保留必要证据及仍使用的固定产物。正式工作树、支撑镜像、历史记录、业务数据和外部资源不属于临时清理范围。
 
-将实际结果交给协调者。全部必需条件满足后由协调者按 delivery-flow 核验交付，再执行[需求完成后的归档与清理](../delivery-flow/references/delivery-closeout.md)，生成唯一交付报告并维护整体记录；本 Skill 的执行者仅处理自有验证临时资源，正式仓库及历史材料的收尾归属 mainAgent。验收通过本身不授权提交、推送、部署、外部发送或例外批准。
+将实际结果交给协调者；最终修订在确认范围内全部必需场景通过、无未解决缺陷且用户确认最终结果后，才按 delivery-flow 核验交付并完成收尾。未定位异常、待确认缺陷或必需复验未完成时不能宣告需求完成；用户确认延期时明确范围，保留原始结果。执行[需求完成后的归档与清理](../delivery-flow/references/delivery-closeout.md)，生成唯一交付报告并维护整体记录；本 Skill 的执行者仅处理自有验证临时资源，正式仓库及历史材料的收尾归属 mainAgent。验收通过本身不授权提交、推送、部署、外部发送或例外批准。
 
 > 用当前交付的固定修订执行跨仓库验收，经过真实 handler、默认编码器和消费者，记录隔离存储及必要浏览器证据；缺陷交回原需求工作区修复后复验。

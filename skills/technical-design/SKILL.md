@@ -29,7 +29,7 @@ description: Build technical designs from confirmed requirements and verified co
 
 只处理当前需求相关内容，不为了凑章节扩大功能、仓库或基础设施范围。真实业务材料保存在授权需求位置；公共 Skill、模板和示例只保留通用规则，不复制内部资料、链接、私有路径、代码、账号或凭证。
 
-遵循 [产物管理](../delivery-flow/references/artifact-management.md)，沿用需求目录中的 `design.md` 并引用已有来源。详细设计集中在同一文件中，外部对接材料仅按实际需要生成并说明用途，不每轮另建评审副本或调研报告。纯文档阶段不为布局创建 attempt/runtime，确认快照由协调者按执行门禁管理。
+遵循 [产物管理](../delivery-flow/references/artifact-management.md)，沿用需求目录中的唯一 `design.md` 并引用已有来源。详细设计集中在同一文件中，外部对接材料仅按实际需要生成并说明用途，不每轮另建评审副本或调研报告。纯文档阶段不为布局创建 attempt/runtime，确认记录由协调者按执行门禁管理。
 
 ## 2. 围绕需求核查现有实现
 
@@ -107,7 +107,7 @@ description: Build technical designs from confirmed requirements and verified co
 
 实际整稿确认发生后，在文末维护区记录确认版本、范围、确认人、日期及依据，或引用已有批准记录，由协调者同步 `delivery.json`；尚未确认时不另写待确认段落，整体状态以页首为准。保留原有真实批准，不扩大局部批准，也不把批准当作技术事实已验证，不增加独立详细设计审批门禁。
 
-本 Skill 不创建或修改 `delivery.json`；整体状态由 `delivery-flow` 协调者从初始化开始管理，并同步文档中的真实确认。方案未确认前不生成执行计划或控制目录。已有交付记录及执行快照需要变更时，遵守工作区流程同步确认基线及受影响材料，不直接修改活跃执行状态。
+本 Skill 不创建或修改 `delivery.json`；整体状态由 `delivery-flow` 协调者从初始化开始管理，并同步文档中的真实确认。方案未确认前不生成执行计划或控制目录。更新唯一方案正文，关联线上文档时按[整体交付记录](../delivery-flow/references/delivery-records.md)同步并回读，返回实际版本及同步结果；由协调者维护确认记录和受影响执行说明，不生成全文快照或直接修改活跃执行状态。
 
 ## 7. 输出前润色
 
