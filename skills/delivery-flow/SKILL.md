@@ -95,14 +95,14 @@ mainAgent 直接执行 [repository-preparation](../repository-preparation/SKILL.
 
 进入 `developing`。按第 3 节提供完整输入和唯一 owner，指定读取 [单仓任务执行](references/task-execution.md)。按[分配位置与组织尝试](../_shared/references/artifact-management.md#2-分配位置与组织尝试)分配当前证据入口、可写范围和必要运行位置。在 `delivery.json.agents` 记录实际会话与 owner 的对应关系，不伪造宿主会话 ID。
 
-委派前给出任务的初始里程碑及本轮范围，执行者只读核查后可提出细化建议，由 mainAgent 核定并写回执行入口。
+委派前给出任务的初始里程碑及本轮范围，引用已确认行为的来源，将实现建议和待核实假设与验收条件区分开。执行者只读核查后可提出细化建议，由 mainAgent 核定并写回执行入口。
 
 编码者按单仓任务执行入口读取 context、认领/恢复、实现、验证和返回材料。mainAgent 核验其真实执行状态，不因 Agent 已返回就当作任务完成，也不在同一 worktree 并行派发 writer。
 
 每个里程碑就绪后按下列第 1–3 步完成审查、用户 Review 和真实确认；通过后由 mainAgent 放行下一里程碑，尚未通过时只处理本轮修复和补验。已有明确覆盖本轮的评审与授权安排直接沿用。里程碑通过不等于提交授权，也不执行 `complete` 或解锁下游；全部里程碑通过后，按第 4–5 步依次办理提交和交接。
 
-1. mainAgent 执行或委派 [delivery-review](../delivery-review/SKILL.md)，提供任务及本轮里程碑范围、审阅基准、实际增量与累计 diff、确认版本、有效决策和验证材料，注明是中间里程碑还是整项任务最终评审。编码者按反馈修复，Reviewer 复核并返回该 Skill 规定的证据；核查自检与独立审查的真实边界，并按[交接材料核查](../_shared/references/artifact-management.md#5-交接材料核查)核验当前入口、历史、可读取证据和资源处理。
-2. 按 [delivery-review 的用户阅读顺序](../delivery-review/SKILL.md#面向用户的阅读顺序)展示本轮材料，请用户 Review；需要提交时另核对授权是否覆盖当前差异。
+1. mainAgent 执行或委派 [delivery-review](../delivery-review/SKILL.md)，提供任务及本轮里程碑范围、审阅基准、实际增量与累计 diff、确认版本、有效决策和验证材料，注明是中间里程碑还是整项任务最终评审。派修前按评审 Skill 核对问题违反的要求或契约；建议变更契约时走第 8 节，不能用评审严重级别代替确认。编码者修复已核实的问题，Reviewer 复核并返回证据；核查自检与独立审查的真实边界，并按[交接材料核查](../_shared/references/artifact-management.md#5-交接材料核查)核验当前入口、历史、可读取证据和资源处理。
+2. mainAgent 按 [delivery-review 的用户阅读顺序和收稿检查](../delivery-review/SKILL.md#面向用户的阅读顺序)逐份核对本轮用户稿，通过后再交用户 Review；需要提交时另核对授权是否覆盖当前差异。
 3. 将真实批准按稳定 ID、实际范围、冻结摘要及依据记录到 Review 和 `delivery.json`。有检查失败、未运行或例外时，按[例外规则](../_shared/references/validation-and-evidence.md#4-检查失败和例外)判断是否可交接。
 4. mainAgent 核对各里程碑的通过依据、整项任务累计差异、必需的提交前检查、最终评审和提交授权。当前 writer 按[单仓任务执行](references/task-execution.md#5-授权提交与完成交接)提交并核验差异，再验证固定版本或产物确实可供下游使用，证据齐备后执行 `complete`。已完成任务的修复走第 8 节。
 5. mainAgent 核对实际 Git/CLI 与最终 Review、验证及可消费 handoff 一致，核对新增材料及遗留资源，再更新当前 `delivery_commit` 和证据入口。中途失败按恢复约定补齐缺失步骤，不重放已成功动作；实际 complete 已成功时不因补证据问题重复 complete。
@@ -123,6 +123,8 @@ mainAgent 直接执行 [repository-preparation](../repository-preparation/SKILL.
 确实无需审批的局部实现选择可省略 `--needs-approval`，仍记录依据。影响需求、跨仓库契约、兼容、权限或发布方式的变化必须暂停受影响任务并取得确认；独立任务可继续。当前 `needs_approval` 只是日志标记，协调者负责执行门禁。
 
 实际审批写入 Review 和 `delivery.json.approvals`，引用决策 ID；不改写历史 `decisions.jsonl`。确认后只更新受影响的正文和执行说明。文档 writer 按所属阶段维护版本，并按[正文同步规则](../_shared/references/document-sync.md)处理关联文档；mainAgent 按第 3 节登记已核实事实。
+
+用户纠正或新证据推翻前提时，mainAgent 在派修前核查当前及累计差异中还有哪些契约、改动、断言、评审结论或下游依赖使用了同一前提。一次交代相关修订范围，撤回失效结论，只补验受影响部分；不要只修反馈点名的位置。
 
 需要修改活跃任务图时先停止受影响调度，保留控制文件副本，核对无并发写入。当前 CLI 无安全计划编辑/迁移命令：记录所需变更并请求独立的维护方案，不直接手改活跃状态，也不让用户手工编辑控制文件。不要为继续交付临时扩展 v1 协议。
 

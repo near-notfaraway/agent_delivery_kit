@@ -26,6 +26,7 @@
 | 任务认领与依赖检查 | 依赖满足后才能开始下游任务，同一控制文件内一个 worktree 同时只允许一个任务被认领 |
 | 跨仓库交接 | 保存上游的固定修订、验证结果和使用说明，让下游按确切版本继续 |
 | 跨会话续接 | 本地文件保留任务状态和设计偏离；新的会话核对记录后，可继续原任务 |
+| 整体状态查询与记录写入 | `status` 汇总阶段、任务图问题和恢复建议；`delivery-update` 加锁并核对记录版本，避免覆盖并发更新 |
 
 ## 运行要求
 
@@ -63,7 +64,9 @@ npx skills add near-notfaraway/agent_delivery_kit --skill agent-delivery-kit -g
 
 > 用 `agent-delivery-kit` Skill 初始化。
 
-Skill 会在首次初始化时将完整工具包检出到 `~/.local/share/agent-delivery-kit`，再编译并试运行 `coordctl`。如果已有本地检出，可以在初始化时指定目录。默认使用通用 Agent；想配置需求设计、评审或验收 Agent 时，在同一轮告诉它。`delivery-flow` 和各阶段 Skills 由 Agent 从工具包中按需读取，无需另行安装。如果只需要某个阶段，可以在同一工具包检出中直接读取对应的 `SKILL.md`，按该阶段的输入和授权执行；`skills/_shared/` 中的参考资料随工具包提供，按需读取。
+Skill 会复用有效的本地检出；没有可复用检出时，将完整工具包检出到 `~/.local/share/agent-delivery-kit`，再编译并试运行 `coordctl`。如果已有本地检出，可以在初始化时指定目录。默认使用通用 Agent；想配置需求设计、评审或验收 Agent 时，在同一轮告诉它。初始化核验工具包和 CLI，需求材料在新需求启动时创建。
+
+`delivery-flow` 和各阶段 Skills 由 Agent 从工具包中按需读取，无需另行安装。只需要某个阶段时，直接读取同一检出中的对应 `SKILL.md`，提供该阶段的输入和授权即可；独立整理需求或方案不会自动启动开发。`skills/_shared/` 是跨阶段参考资料，按当前角色和动作读取相关小节。
 
 ### 3. 启动或续接需求
 
@@ -74,6 +77,8 @@ Skill 会在首次初始化时将完整工具包检出到 `~/.local/share/agent-
 > 用 `agent-delivery-kit` Skill 继续处理需求，需求目录 `/absolute/path/to/requirement-directory`。这次继续：……。
 
 新需求初始化时会原样复制[通用 AGENTS 模板](skills/delivery-flow/assets/AGENTS.template.md)到需求根目录，供所有执行者读取。恢复开发只补缺失文件，保留已有需求指令和业务仓库自身的规则；具体状态与授权仍从交付记录读取。
+
+续接时核对当前入口的记录、有效确认、Git 和 CLI 状态，再继续未完成步骤。正常启动或续接复用现有工具包，不自动更新检出或重复初始化。仅维护工具包代码、Skills 或文档时，按根目录 [AGENTS.md](AGENTS.md) 工作，无需启动需求交付流程。
 
 不支持安装 Skill 或临时试用时，可以让 Agent 直接读取 `/absolute/path/to/agent_delivery_kit/skills/agent-delivery-kit/SKILL.md`，再附上初始化、新需求或续接请求。
 
@@ -91,16 +96,17 @@ Skill 会在首次初始化时将完整工具包检出到 `~/.local/share/agent-
 
 | 材料 | 用途 |
 |---|---|
+| `AGENTS.md` | 需求级指令入口，引用交付规则；业务仓库自身的指令继续适用 |
 | `requirement.md` / `design.md` | 各保留一份最新正文，可分别关联线上文档并在更新时一并同步 |
 | `delivery.json` | 协调者通过 `coordctl delivery-update` 维护的整体进度、确认记录和当前交付修订 |
-| `control/` | 引用最新确认正文的执行说明、任务图及需求独立的 CLI |
+| `control/` | 全部授权仓库就绪后生成的执行说明、任务图及需求独立的 CLI，引用最新确认正文 |
 | `reviews/` / `validation/` | 各任务的评审结论、验证结果和必要证据 |
 | `repos/` | 各业务仓库的隔离 worktree |
 | `delivery-report.md` | 最终交付结果、各仓库修订及下游交接说明 |
 
 恢复已有需求时沿用原材料位置。真实需求材料和本地状态不应提交到工具包的公开仓库。
 
-正文维护、线上同步和回读见[正文同步规则](skills/_shared/references/document-sync.md)；协调者登记实际版本、确认依据和同步结果见[整体交付记录](skills/delivery-flow/references/delivery-records.md#文档状态与版本)。归档保留最新需求、方案、最终报告和必要交付证据。
+指定文档 writer 维护唯一正文并完成关联线上文档的同步与回读；协调者核验返回结果，登记版本、确认依据和同步结果。技术方案保存设计与验证计划，开发进度、里程碑批准和实际测试结果写入交付、执行、评审或验证材料。具体见[正文同步规则](skills/_shared/references/document-sync.md)和[整体交付记录](skills/delivery-flow/references/delivery-records.md#文档状态与版本)。归档保留最新需求、方案、最终报告和必要交付证据。
 
 ## 使用边界
 
@@ -116,11 +122,14 @@ Skill 会在首次初始化时将完整工具包检出到 `~/.local/share/agent-
 |---|---|
 | [agent-delivery-kit](skills/agent-delivery-kit/SKILL.md) | 首次配置、新建、续接或收尾需求的用户入口 |
 | [delivery-flow](skills/delivery-flow/SKILL.md) | 工具包内部的交付协调指令，按当前阶段调度、恢复或收尾 |
-| [requirement-analysis](skills/requirement-analysis/SKILL.md) / [需求模板](skills/requirement-analysis/assets/requirement_template.md) | 需求整理与确认 |
-| [technical-design](skills/technical-design/SKILL.md) / [方案模板](skills/technical-design/assets/design_template.md) | 技术设计与方案评审 |
-| [repository-preparation](skills/repository-preparation/SKILL.md) | 基线核查与 worktree 准备 |
-| [delivery-review](skills/delivery-review/SKILL.md) / [integration-validation](skills/integration-validation/SKILL.md) | 单任务评审与跨仓库验收 |
+| [requirement-analysis](skills/requirement-analysis/SKILL.md) / [需求模板](skills/requirement-analysis/assets/requirement_template.md) | 从原始需求和来源材料整理需求稿，返回真实评审状态 |
+| [technical-design](skills/technical-design/SKILL.md) / [方案模板](skills/technical-design/assets/design_template.md) | 从已确认需求和仓库事实形成方案、模块契约与验证计划 |
+| [repository-preparation](skills/repository-preparation/SKILL.md) | 需求和方案确认后，由协调者核查基线、准备授权 worktree 并保存准备证据 |
+| [控制文件初始化](skills/delivery-flow/references/control-preparation.md) / [单仓任务执行](skills/delivery-flow/references/task-execution.md) | 全部授权仓库就绪后构造任务图，按依赖认领、逐里程碑开发和交接 |
+| [delivery-review](skills/delivery-review/SKILL.md) / [评审模板](skills/delivery-review/assets/review_template.md) | 对里程碑、整项任务或修复的固定差异核验设计符合度、缺陷和验证证据 |
+| [integration-validation](skills/integration-validation/SKILL.md) / [验收模板](skills/integration-validation/assets/integration_template.md) | 依赖就绪后验证固定版本的实际生产者与消费者，返回验收或复验结果 |
 | [Agent 委派与可选角色配置](skills/delivery-flow/references/agent-delegation.md) | 执行者职责、调用输入与专业角色配置 |
+| [来源材料](skills/_shared/references/source-materials.md) / [文档润色](skills/_shared/references/document-editing.md) / [正文同步](skills/_shared/references/document-sync.md) | 来源收录、文字整理及唯一正文的线上同步与回读 |
 | [验证与证据](skills/_shared/references/validation-and-evidence.md) / [产物管理](skills/_shared/references/artifact-management.md) | 验证标准、替代路径与资源管理 |
 | [交付收尾](skills/delivery-flow/references/delivery-closeout.md) | 完成依据、材料保留、仓库及过程材料清理、最终报告与归档核验 |
 | [CLI 文档](docs/cli.md) | 命令、控制文件字段、输出和退出码 |
@@ -128,6 +137,8 @@ Skill 会在首次初始化时将完整工具包检出到 `~/.local/share/agent-
 ## 工作原理
 
 工具包由 Markdown Skills、文档模板和 Go CLI `coordctl` 组成。协调 Agent 按 Skills 整理需求、推进评审并安排任务；`coordctl` 保存任务状态、检查依赖并提供上游交接上下文，同时为整体交付记录提供统一的加锁、版本核对与原子写入入口。
+
+各阶段执行者返回本轮文档、差异或验证证据，由协调者组织确认并决定后续阶段。编码 writer 执行获授权的提交和任务完成交接；评审与验收执行者只写分配的证据和隔离验证资源。完整分工见[委派约定](skills/delivery-flow/references/agent-delegation.md)。
 
 [控制文件模板](templates/project.template.json)提供 version 1 的空任务图，实际任务图按确认方案生成。
 
@@ -221,7 +232,7 @@ go build -o "$CLI_DIR/coordctl" ./cmd/coordctl &&
 | 需求交付流程 | 需求与方案确认、仓库准备、任务执行、逐项评审、跨仓库交接和本地集成验收已验证 |
 | 全新环境使用 | 不配置自定义 Agent、不安装外部 Skills，使用通用执行者完成交付已验证 |
 | 产物管理 | 材料准入、证据保留与复用、临时资源处理约定已在实际执行中验证 |
-| CLI 与自动化回归 | version 1 的认领、依赖、完成证据、上下文、决策、跳过和状态汇总已实现，已有测试覆盖这些核心行为及并发认领 |
+| CLI 与自动化回归 | version 1 的任务操作、只读整体状态查询和带版本核对的整体记录写入已实现，已有测试覆盖核心行为及并发认领 |
 
 CLI 独立进程回归覆盖完成重放、决策去重、非法跳过和并发认领。后续按实际交付缺口和验证证据完善流程，范围保持为本地交付工具包。
 
