@@ -33,7 +33,7 @@ docs/              CLI 参考和 README 配图
 
 ## 测试
 
-迭代时先跑改动所属的包；交接 Go 改动前运行 `go test ./... -count=1` 和 `go vet ./...`。如果 `workspaces/` 下的 Go 源码会被扫到，用包含当前改动、不含该目录的临时副本验证。
+迭代时先跑受影响的包；交接 Go 改动前对最终修订运行 `go test ./... -count=1` 和 `go vet ./...`。如果 `workspaces/` 下的 Go 源码会被扫到，用包含当前改动、不含该目录的临时副本验证。沙箱中运行构建或测试后，按[临时资源生命周期](skills/_shared/references/artifact-management.md#4-临时资源生命周期)核对本轮产物的回收结果。
 
 只改文档或 Skills 时，检查格式、相对链接及章节锚点，核对 README、CLI 参考、角色 prompt 和模板中受影响的说明。可运行示例变更时，验证受影响的示例。
 
