@@ -61,6 +61,10 @@ type TaskContext struct {
 }
 
 func NewStore(path string) *Store {
+	// A graph file alias must use the target's decision log and locks.
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		path = resolved
+	}
 	return &Store{path: path}
 }
 
@@ -140,16 +144,16 @@ func (s *Store) Context(taskID string) (TaskContext, error) {
 	return context, nil
 }
 
-// Claim checks dependencies and reserves the task and its worktree under one lock.
-func (s *Store) Claim(taskID, owner string) error {
-	return withLock(s.path, func() error {
+// Claim checks current delivery conditions before reserving the task and worktree.
+func (s *Store) Claim(taskID, owner, deliveryPath string) error {
+	return s.withTaskRecords(deliveryPath, func(s *Store, record deliveryRecord) error {
 		project, err := s.Load()
 		if err != nil {
 			return err
 		}
-		statusByID := make(map[string]string, len(project.Tasks))
+		tasksByID := make(map[string]Task, len(project.Tasks))
 		for _, task := range project.Tasks {
-			statusByID[task.ID] = task.Status
+			tasksByID[task.ID] = task
 		}
 		for i := range project.Tasks {
 			if project.Tasks[i].ID != taskID {
@@ -159,15 +163,28 @@ func (s *Store) Claim(taskID, owner string) error {
 				return fmt.Errorf("task %q has status %q and cannot be claimed", taskID, project.Tasks[i].Status)
 			}
 			for _, dependencyID := range project.Tasks[i].DependsOn {
-				status, ok := statusByID[dependencyID]
+				dependency, ok := tasksByID[dependencyID]
 				if !ok {
 					return fmt.Errorf("task %q depends on unknown task %q", taskID, dependencyID)
 				}
-				if status != "completed" && status != "skipped" {
-					return fmt.Errorf("task %q dependency %q has status %q", taskID, dependencyID, status)
+				if dependency.Status != "completed" && dependency.Status != "skipped" {
+					return fmt.Errorf("task %q dependency %q has status %q", taskID, dependencyID, dependency.Status)
 				}
 			}
 			task := &project.Tasks[i]
+			if err := s.checkTaskDecisions(*task, project, record); err != nil {
+				return err
+			}
+			for _, dependencyID := range task.DependsOn {
+				dependency := tasksByID[dependencyID]
+				if dependency.Status == "skipped" {
+					continue
+				}
+				revision := readRevision(dependency, project.Tasks, record)
+				if revision.ConsumeCommit == "" {
+					return fmt.Errorf("task %q: dependency_revision_unavailable: %s: %s", taskID, dependencyID, revision.Detail)
+				}
+			}
 			occupant, err := s.worktreeOccupant(*task, project.Tasks)
 			if err != nil {
 				return err
@@ -184,7 +201,7 @@ func (s *Store) Claim(taskID, owner string) error {
 }
 
 // Complete saves the first result and accepts exact retries without rewriting it.
-func (s *Store) Complete(taskID, owner string, completion Completion) error {
+func (s *Store) Complete(taskID, owner string, completion Completion, deliveryPath string) error {
 	if completion.Commit == "" {
 		return fmt.Errorf("completion commit is required")
 	}
@@ -194,7 +211,7 @@ func (s *Store) Complete(taskID, owner string, completion Completion) error {
 	if completion.Handoff == "" {
 		return fmt.Errorf("completion handoff is required")
 	}
-	return withLock(s.path, func() error {
+	return s.withTaskRecords(deliveryPath, func(s *Store, record deliveryRecord) error {
 		project, err := s.Load()
 		if err != nil {
 			return err
@@ -217,6 +234,12 @@ func (s *Store) Complete(taskID, owner string, completion Completion) error {
 			if task.Status != "claimed" {
 				return fmt.Errorf("task %q has status %q and cannot be completed", taskID, task.Status)
 			}
+			if err := s.checkTaskDecisions(*task, project, record); err != nil {
+				return err
+			}
+			if !localCommit(task.Repo, completion.Commit) {
+				return fmt.Errorf("task %q: unverified_completion_commit: verify the full commit in worktree %q", taskID, task.Repo)
+			}
 			task.Status = "completed"
 			task.Result = &completion
 			return s.save(project)
@@ -225,11 +248,12 @@ func (s *Store) Complete(taskID, owner string, completion Completion) error {
 	})
 }
 
-func (s *Store) Skip(taskID, reason string) error {
+// Skip preserves conditional-task semantics while checking pending decisions.
+func (s *Store) Skip(taskID, reason, deliveryPath string) error {
 	if reason == "" {
 		return fmt.Errorf("skip reason is required")
 	}
-	return withLock(s.path, func() error {
+	return s.withTaskRecords(deliveryPath, func(s *Store, record deliveryRecord) error {
 		project, err := s.Load()
 		if err != nil {
 			return err
@@ -240,6 +264,9 @@ func (s *Store) Skip(taskID, reason string) error {
 			}
 			if project.Tasks[i].Status != "pending" {
 				return fmt.Errorf("task %q has status %q and cannot be skipped", taskID, project.Tasks[i].Status)
+			}
+			if err := s.checkTaskDecisions(project.Tasks[i], project, record); err != nil {
+				return err
 			}
 			project.Tasks[i].Status = "skipped"
 			project.Tasks[i].Resolution = reason

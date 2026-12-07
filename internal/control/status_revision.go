@@ -26,18 +26,21 @@ type repositoryRecord struct {
 
 // correctionRecord identifies a repair and the evidence needed to consume it.
 type correctionRecord struct {
-	ID             string          `json:"id"`                   // Stable correction reference.
-	TaskID         string          `json:"task_id"`              // Task whose result was repaired.
-	TaskIDs        []string        `json:"task_ids"`             // Legacy or multi-task scope.
-	Repo           string          `json:"repo"`                 // Repository alias or worktree.
-	OriginalCommit string          `json:"original_task_commit"` // Original revision, if referenced directly.
-	Commit         string          `json:"commit"`               // Repair commit, if it has been made.
-	Review         json.RawMessage `json:"review"`               // Review evidence reference.
-	Validation     json.RawMessage `json:"validation"`           // Validation evidence reference.
-	ApprovalID     string          `json:"approval_id"`          // Scoped approval reference.
-	Status         string          `json:"status"`               // Current recorded repair status.
-	CancelledAt    string          `json:"cancelled_at"`         // Cancellation time, if present.
-	SupersededBy   string          `json:"superseded_by"`        // Replacement repair, if present.
+	ID              string          `json:"id"`                        // Stable correction reference.
+	TaskID          string          `json:"task_id"`                   // Task whose result was repaired.
+	TaskIDs         []string        `json:"task_ids"`                  // Legacy or multi-task scope.
+	Repo            string          `json:"repo"`                      // Repository alias or worktree.
+	OriginalCommit  string          `json:"original_task_commit"`      // Original revision, if referenced directly.
+	OriginalBase    string          `json:"original_baseline_commit"`  // Baseline before an approved rebase.
+	ParentCommit    string          `json:"parent_commit"`             // Replacement baseline for the rebase.
+	DeltaEquivalent bool            `json:"approved_delta_equivalent"` // Recorded equivalence requiring Git verification.
+	Commit          string          `json:"commit"`                    // Repair commit, if it has been made.
+	Review          json.RawMessage `json:"review"`                    // Review evidence reference.
+	Validation      json.RawMessage `json:"validation"`                // Validation evidence reference.
+	ApprovalID      string          `json:"approval_id"`               // Scoped approval reference.
+	Status          string          `json:"status"`                    // Current recorded repair status.
+	CancelledAt     string          `json:"cancelled_at"`              // Cancellation time, if present.
+	SupersededBy    string          `json:"superseded_by"`             // Replacement repair, if present.
 }
 
 // revisionStatus separates historical evidence, recorded pointers and usable inputs.
@@ -100,7 +103,10 @@ func readRevision(task Task, tasks []Task, record deliveryRecord) revisionStatus
 	if !localCommit(task.Repo, commit) {
 		return view.problem("unverified_delivery_commit", "verify the full revision in the recorded local Git worktree")
 	}
-	if view.OriginalCommit != commit && !containsCommit(task.Repo, view.OriginalCommit, commit) {
+	if view.OriginalCommit != commit && !containsCommit(task.Repo, view.OriginalCommit, commit) &&
+		!slices.ContainsFunc(repairs, func(repair correctionRecord) bool {
+			return repair.equivalentRebase(task.Repo, view.OriginalCommit, commit)
+		}) {
 		return view.problem("unverified_delivery_commit", "verify that the recorded delivery commit includes the original task result")
 	}
 	for _, repair := range repairs {
@@ -127,6 +133,25 @@ func (r correctionRecord) appliesTo(task Task, repo repositoryRecord, original s
 		(r.OriginalCommit != "" && r.OriginalCommit == original && (r.Repo == "" || matchesRepo)) ||
 		(matchesRepo && r.TaskID == "" && len(r.TaskIDs) == 0 &&
 			(r.Commit != "" || r.Status != "" || hasEvidence(r.Review) || hasEvidence(r.Validation)))
+}
+
+// equivalentRebase verifies the complete patch across the two recorded baselines.
+func (r correctionRecord) equivalentRebase(worktree, original, commit string) bool {
+	if !r.DeltaEquivalent || r.OriginalCommit != original ||
+		!localCommit(worktree, r.OriginalBase) || !localCommit(worktree, r.ParentCommit) ||
+		!containsCommit(worktree, r.OriginalBase, original) ||
+		!containsCommit(worktree, r.ParentCommit, r.Commit) ||
+		!containsCommit(worktree, r.Commit, commit) {
+		return false
+	}
+	diff := func(base, head string) (string, bool) {
+		return localGit(worktree, "-c", "diff.noprefix=false", "diff", "--binary", "--full-index",
+			"--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--no-relative",
+			"--src-prefix=a/", "--dst-prefix=b/", base, head, "--")
+	}
+	before, beforeOK := diff(r.OriginalBase, original)
+	after, afterOK := diff(r.ParentCommit, r.Commit)
+	return beforeOK && afterOK && before == after
 }
 
 func (r revisionStatus) problem(code, detail string) revisionStatus {
@@ -181,11 +206,11 @@ func localCommit(worktree, commit string) bool {
 		return false
 	}
 	root, ok := localGit(worktree, "rev-parse", "--show-toplevel")
-	if !ok || !sameWorktree(worktree, root) {
+	if !ok || !sameWorktree(worktree, strings.TrimSpace(root)) {
 		return false
 	}
 	kind, ok := localGit(worktree, "cat-file", "-t", commit)
-	return ok && kind == "commit"
+	return ok && strings.TrimSpace(kind) == "commit"
 }
 
 func containsCommit(worktree, ancestor, commit string) bool {
@@ -212,7 +237,7 @@ func localGit(worktree string, args ...string) (string, bool) {
 	}
 	cmd.Env = append(cmd.Env, "GIT_OPTIONAL_LOCKS=0", "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_NO_REPLACE_OBJECTS=1")
 	out, err := cmd.Output()
-	return strings.TrimSpace(string(out)), err == nil
+	return string(out), err == nil
 }
 
 // readDecisionLog loads decisions without creating lock files or modifying the log.

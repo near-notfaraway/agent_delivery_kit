@@ -57,7 +57,7 @@ func TestCoordinationAcrossProcesses(t *testing.T) {
 	t.Run("complete preserves the first result", func(t *testing.T) {
 		project, call := newCoordinationFixture(t, binary)
 		call(true, "claim", "--task", "first", "--owner", "agent")
-		args := []string{"--task", "first", "--owner", "agent", "--validation", "passed", "--handoff", "v1", "--commit", "original"}
+		args := []string{"--task", "first", "--owner", "agent", "--validation", "passed", "--handoff", "v1", "--commit", coordinationCommit(t, project)}
 		call(true, "complete", args...)
 		before := readCoordinationFile(t, project)
 		call(true, "complete", args...)
@@ -65,6 +65,81 @@ func TestCoordinationAcrossProcesses(t *testing.T) {
 		call(false, "complete", args...)
 		if after := readCoordinationFile(t, project); after != before {
 			t.Fatalf("complete replay changed the first result:\n%s", after)
+		}
+	})
+
+	t.Run("changed delivery conditions block writes and recover after approval", func(t *testing.T) {
+		project, call := newCoordinationFixture(t, binary)
+		delivery := filepath.Join(filepath.Dir(project), "delivery.json")
+		call(true, "claim", "--task", "first", "--owner", "agent")
+		call(true, "decide", "--id", "D1", "--task", "first", "--original", "old", "--problem", "contract changed", "--choice", "new", "--needs-approval")
+		before := readCoordinationFile(t, project)
+		args := []string{"--task", "first", "--owner", "agent", "--validation", "passed", "--handoff", "v1", "--commit", coordinationCommit(t, project)}
+		if out := call(false, "complete", args...); !strings.Contains(out, "decision_pending") {
+			t.Fatalf("completion did not reject the new decision: %s", out)
+		}
+		if readCoordinationFile(t, project) != before {
+			t.Fatal("pending decision changed task state")
+		}
+		call(true, "claim", "--task", "independent", "--owner", "other")
+		patch := filepath.Join(filepath.Dir(project), "approval.json")
+		writeStatusInput(t, patch, `{"approvals":[{"id":"A1","decision_id":"D1","reviewer":"user","at":"today","evidence":"review.md"}]}`)
+		snapshot := readCoordinationFile(t, delivery)
+		if out, err := exec.Command(binary, "delivery-update", "--delivery", delivery, "--patch", patch,
+			"--expected-sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(snapshot)))).CombinedOutput(); err != nil {
+			t.Fatalf("record approval: %v\n%s", err, out)
+		}
+		invalid := append([]string{}, args...)
+		invalid[len(invalid)-1] = strings.Repeat("1", 40)
+		before = readCoordinationFile(t, project)
+		if out := call(false, "complete", invalid...); !strings.Contains(out, "unverified_completion_commit") {
+			t.Fatalf("completion did not reject invalid Git object: %s", out)
+		}
+		if readCoordinationFile(t, project) != before {
+			t.Fatal("invalid commit changed task state")
+		}
+		call(true, "complete", args...)
+		// A later unresolved decision must not turn an exact completion replay into a write.
+		call(true, "decide", "--id", "D2", "--task", "first", "--original", "new", "--problem", "later repair", "--choice", "repair", "--needs-approval")
+		before = readCoordinationFile(t, project)
+		call(true, "complete", args...)
+		if readCoordinationFile(t, project) != before {
+			t.Fatal("exact replay changed original evidence")
+		}
+	})
+
+	t.Run("upstream repairs block downstream until cancelled", func(t *testing.T) {
+		dir := t.TempDir()
+		repo, commit := gateRepository(t, dir)
+		project := filepath.Join(dir, "project.json")
+		writeStatusInput(t, project, fmt.Sprintf(`{"version":1,"name":"demo","tasks":[
+			{"id":"api","repo":%q,"status":"pending"},
+			{"id":"sdk","repo":%q,"status":"pending","depends_on":["api"]}]}`, repo, dir))
+		delivery := writeGateDelivery(t, project)
+		call := func(success bool, command string, args ...string) string {
+			t.Helper()
+			out, err := exec.Command(binary, append([]string{command, "--project", project, "--delivery", delivery}, args...)...).CombinedOutput()
+			if (err == nil) != success {
+				t.Fatalf("%s: success = %t, want %t: %s", command, err == nil, success, out)
+			}
+			return string(out)
+		}
+		call(true, "claim", "--task", "api", "--owner", "writer")
+		call(true, "complete", "--task", "api", "--owner", "writer", "--commit", commit, "--validation", "passed", "--handoff", "contract")
+		before := readCoordinationFile(t, project)
+		patch := filepath.Join(dir, "repair.json")
+		for _, status := range []string{"awaiting_review", "cancelled"} {
+			snapshot := readCoordinationFile(t, delivery)
+			writeStatusInput(t, patch, fmt.Sprintf(`{"corrections":[{"id":"C1","task_id":"api","status":%q}]}`, status))
+			if out, err := exec.Command(binary, "delivery-update", "--delivery", delivery, "--patch", patch,
+				"--expected-sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(snapshot)))).CombinedOutput(); err != nil {
+				t.Fatalf("record repair: %v\n%s", err, out)
+			}
+			allowed := status == "cancelled"
+			out := call(allowed, "claim", "--task", "sdk", "--owner", "consumer")
+			if !allowed && (!strings.Contains(out, "dependency_revision_unavailable") || readCoordinationFile(t, project) != before) {
+				t.Fatalf("repair gate did not preserve task state: %s", out)
+			}
 		}
 	})
 
@@ -76,7 +151,7 @@ func TestCoordinationAcrossProcesses(t *testing.T) {
 		if after := readCoordinationFile(t, project); after != before {
 			t.Fatalf("skip changed the active task:\n%s", after)
 		}
-		call(true, "complete", "--task", "first", "--owner", "agent", "--validation", "passed", "--handoff", "v1", "--commit", "original")
+		call(true, "complete", "--task", "first", "--owner", "agent", "--validation", "passed", "--handoff", "v1", "--commit", coordinationCommit(t, project))
 		before = readCoordinationFile(t, project)
 		call(false, "skip", "--task", "first", "--reason", "obsolete")
 		if after := readCoordinationFile(t, project); after != before {
@@ -115,7 +190,7 @@ func TestCoordinationAcrossProcesses(t *testing.T) {
 		for _, task := range []string{"first", "alias"} {
 			go func() {
 				<-start
-				if err := exec.Command(binary, "claim", "--project", project, "--task", task, "--owner", task).Run(); err != nil {
+				if err := exec.Command(binary, "claim", "--project", project, "--delivery", filepath.Join(filepath.Dir(project), "delivery.json"), "--task", task, "--owner", task).Run(); err != nil {
 					results <- ""
 					return
 				}
@@ -136,7 +211,7 @@ func TestCoordinationAcrossProcesses(t *testing.T) {
 		}
 		readReady("independent")
 		winner := winners[0]
-		call(true, "complete", "--task", winner, "--owner", winner, "--validation", "passed", "--handoff", "v1", "--commit", "original")
+		call(true, "complete", "--task", winner, "--owner", winner, "--validation", "passed", "--handoff", "v1", "--commit", coordinationCommit(t, project))
 		if winner == "first" {
 			readReady("alias", "independent")
 		} else {
@@ -149,7 +224,8 @@ func TestCoordinationAcrossProcesses(t *testing.T) {
 func newCoordinationFixture(t *testing.T, binary string) (string, func(bool, string, ...string) string) {
 	t.Helper()
 	dir := t.TempDir()
-	repo := filepath.Join(dir, "repo")
+	repo, commit := gateRepository(t, dir)
+	writeStatusInput(t, filepath.Join(dir, "commit"), commit)
 	child := filepath.Join(repo, "child")
 	if err := os.MkdirAll(child, 0o700); err != nil {
 		t.Fatal(err)
@@ -171,14 +247,24 @@ func newCoordinationFixture(t *testing.T, binary string) (string, func(bool, str
 	if err := os.WriteFile(project, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	delivery := writeGateDelivery(t, project)
 	return project, func(success bool, command string, args ...string) string {
 		t.Helper()
-		out, err := exec.Command(binary, append([]string{command, "--project", project}, args...)...).CombinedOutput()
+		base := []string{command, "--project", project}
+		if command == "claim" || command == "complete" || command == "skip" {
+			base = append(base, "--delivery", delivery)
+		}
+		out, err := exec.Command(binary, append(base, args...)...).CombinedOutput()
 		if (err == nil) != success {
 			t.Errorf("%s %v: success = %t, want %t (%v)\n%s", command, args, err == nil, success, err, out)
 		}
 		return string(out)
 	}
+}
+
+func coordinationCommit(t *testing.T, project string) string {
+	t.Helper()
+	return readCoordinationFile(t, filepath.Join(filepath.Dir(project), "commit"))
 }
 
 func readCoordinationFile(t *testing.T, path string) string {

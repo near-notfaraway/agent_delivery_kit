@@ -24,10 +24,10 @@
 - 非本次范围、依赖未满足、来源或 writer 无法确认时返回具体阻塞，不自行换仓库、分支或任务。
 
 ```bash
-"$COORD" claim --project "$PROJECT" --task "$TASK_ID" --owner "$OWNER"
+"$COORD" claim --project "$PROJECT" --delivery "$DELIVERY" --task "$TASK_ID" --owner "$OWNER"
 ```
 
-CLI 没有租约、超时回收或重分配命令。同 owner 重复 claim 也会失败；失败或工具中断先核对实际持久状态，再只补未完成步骤。
+`DELIVERY` 是登记该任务图的整体记录绝对路径。CLI 的写入检查及旧版本切换见 [CLI 文档](../../../docs/cli.md#使用已有控制目录)。CLI 没有租约、超时回收或重分配命令。同 owner 重复 claim 也会失败；失败或工具中断先核对实际持久状态，再只补未完成步骤。
 
 ## 3. 实现与验证
 
@@ -94,7 +94,7 @@ CLI 没有租约、超时回收或重分配命令。同 owner 重复 claim 也�
 上述条件满足且任务仍为 `claimed`、owner 正确时，当前 writer 执行 `complete`。`--validation` 包含当前 Review/验证摘要与入口，`--handoff` 包含下游合同、确切固定版本/产物、获取验证、兼容与集成方法：
 
 ```bash
-"$COORD" complete --project "$PROJECT" --task "$TASK_ID" --owner "$OWNER" \
+"$COORD" complete --project "$PROJECT" --delivery "$DELIVERY" --task "$TASK_ID" --owner "$OWNER" \
   --commit "$COMMIT" --validation "$VALIDATION" --handoff "$HANDOFF"
 ```
 

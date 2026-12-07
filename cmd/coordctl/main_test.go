@@ -24,7 +24,7 @@ func TestRunClaimAndSummary(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"claim", "--project", projectPath, "--task", "T1", "--owner", "api-agent"}, &stdout, &stderr); code != 0 {
+	if code := run([]string{"claim", "--project", projectPath, "--delivery", writeGateDelivery(t, projectPath), "--task", "T1", "--owner", "api-agent"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("claim exit = %d, stderr = %q", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "claimed T1") {
@@ -85,7 +85,7 @@ func TestRunSkipAndDecision(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"skip", "--project", projectPath, "--task", "T1", "--reason", "not required by v1"}, &stdout, &stderr); code != 0 {
+	if code := run([]string{"skip", "--project", projectPath, "--delivery", writeGateDelivery(t, projectPath), "--task", "T1", "--reason", "not required by v1"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("skip exit = %d, stderr = %q", code, stderr.String())
 	}
 

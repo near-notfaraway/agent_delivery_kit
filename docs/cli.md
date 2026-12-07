@@ -10,9 +10,14 @@
 CONTROL_DIR=/absolute/path/to/requirement/control
 COORD="$CONTROL_DIR/bin/coordctl"
 PROJECT="$CONTROL_DIR/project.json"
+DELIVERY=/absolute/path/to/requirement/delivery.json
 ```
 
-`KIT_DIR` 在流程中表示工具包的绝对路径。需求与方案、整体记录和控制材料的位置由交付流程定义。任务命令读取指定的控制文件；`status` 与 `delivery-update` 操作 `delivery.json`，均不解析 Markdown 正文。恢复已有需求时沿用其入口和任务二进制；新版 CLI 可单独查询或更新旧整体记录。
+`KIT_DIR` 在流程中表示工具包的绝对路径。需求与方案、整体记录和控制材料的位置由交付流程定义。任务命令读取指定的控制文件，写入任务状态时还读取整体记录；`status` 与 `delivery-update` 操作 `delivery.json`，均不解析 Markdown 正文。恢复已有需求时沿用其入口和任务二进制；新版 CLI 可单独查询或更新旧整体记录。
+
+`claim`、`complete`、`skip` 必须同时传入 `--delivery` 和 `--project`。整体记录须通过 `control.project`、`control.directory` 或默认位置登记该任务图；文件别名按实际目标核对，不能借用另一份整体记录。旧记录可沿用已有版本及字段，不要求迁移任务图；位置未登记时，由协调者核实后通过 `delivery-update` 补齐。旧二进制不具备以下门禁，切换前停止旧写入者，在安全交接点更新 CLI 和调用参数，不覆盖活跃二进制。
+
+这三个写入入口按“整体记录 → 决策日志 → 任务图”顺序持有目标文件名加 `.lock` 的锁，读取当前记录、核验条件并写入状态。任一检查失败退出 `1`，原记录内容不变；缺少必填参数退出 `2`。`status` 的查询结果不能替代写入时的检查。
 
 ## 命令
 
@@ -70,6 +75,8 @@ coordctl status --delivery /path/to/delivery.json --project /path/to/legacy/proj
 
 如果只缺当前指针、历史结果唯一且本地 Git 可核验，`status` 给出历史结果及 `record_delivery_commit` 提示，无需重放 `complete`。如果已有相关修复而指针、修复包含关系或评审/验证/批准记录不齐，就不给出 `consume_commit`，只提示补齐，不从 HEAD 猜测，也不回退到历史结果。
 
+已批准的 rebase 可按[恢复与返工](../skills/delivery-flow/references/recovery-and-corrections.md)登记两组基线和等价标记。CLI 实际比较完整补丁，并核对批准与证据；等价重写可消费，缺记录或差异不一致时继续阻止依赖消费。
+
 `status` 不创建锁、不修改文件、不从远端获取对象。成功读取并返回诊断时退出码为 `0`，因此自动化应检查 `graph_issues`、`blocked_by` 和 `next_action`；无法读取或解析记录时退出码为 `1`。这是查询时的视图，不能替代实际 `claim`、批准真实性核验或下游依赖解析验证。
 
 ### summary：查看状态
@@ -91,16 +98,18 @@ coordctl status --delivery /path/to/delivery.json --project /path/to/legacy/proj
 ### claim：认领任务
 
 ```bash
-"$COORD" claim --project "$PROJECT" --task T1 --owner api-agent
+"$COORD" claim --project "$PROJECT" --delivery "$DELIVERY" --task T1 --owner api-agent
 ```
 
 任务必须为 `pending`，且全部依赖已 `completed` 或 `skipped`。成功后状态为 `claimed`，`owner` 保存认领者标识。同一任务的并发认领只有一个成功；同一控制文件内，指向同一实际 worktree 的不同任务也不能同时被认领，包括通过符号链接访问该目录。重复认领已 `claimed` 的任务会失败，不能用于恢复；续接前仍须核实原 writer 已停止。
+
+本任务或直接上游有待批准决策时拒绝认领；已完成上游还须有可核验的当前消费修订，判断与 `status.revisions` 一致。历史结果满足回退条件时允许认领，不因缺少当前指针的提示而阻塞；修复记录或提交包含关系未核实时拒绝。`skipped` 上游保持原含义。无关任务的待批准决策不阻塞本任务。
 
 ### complete：保存完成证据
 
 ```bash
 "$COORD" complete \
-  --project "$PROJECT" --task T1 --owner api-agent \
+  --project "$PROJECT" --delivery "$DELIVERY" --task T1 --owner api-agent \
   --commit "<已验收的完整 Git SHA>" \
   --validation "<实际运行的验证及结果>" \
   --handoff "<固定依赖版本、获取方式及下游说明>"
@@ -108,7 +117,9 @@ coordctl status --delivery /path/to/delivery.json --project /path/to/legacy/proj
 
 任务必须为 `claimed`，`owner` 必须与记录中的认领者一致。`commit`、`validation` 和 `handoff` 均为必填；成功后状态为 `completed`，证据保存到 `result`。同一 owner 使用完全相同的证据重试时，命令成功且不改写记录；提交、验证或交接内容不同则报冲突，原结果保留。`--validation` 接收一个字符串，保存为含该字符串的数组。
 
-CLI 检查证据字段非空，不检查 Git 修订是否存在、测试是否真实运行或提交是否获批。实际差异评审、验证与授权由 [delivery-review](../skills/delivery-review/SKILL.md) 和交付流程落实。仅有 Git commit 不解锁依赖，成功执行 `complete` 后下游才可认领。
+首次完成前，CLI 拒绝本任务或直接上游的待批准决策，并核验完整 Git SHA 在指定 worktree 中确为本地 commit 对象；不从远端获取对象。提交不存在或检查失败时，任务保持 `claimed`，下游不解锁。已完成任务的完全相同重试仍直接成功，不因后续决策或工作区变化改写历史结果。
+
+验证和交接字段仍只检查非空；CLI 不证明测试真实运行、批准覆盖当前差异或下游实际取得产物。实际差异评审、验证与授权由 [delivery-review](../skills/delivery-review/SKILL.md) 和交付流程落实。仅有 Git commit 不解锁依赖，成功执行 `complete` 后下游才可认领。
 
 ### decide：记录设计偏离
 
@@ -125,7 +136,7 @@ CLI 检查证据字段非空，不检查 Git 修订是否存在、测试是否�
 
 相同 ID 和内容重试时成功但不追加记录；相同 ID、不同内容报冲突并保留原日志。如果既有日志有无法解析的行，命令报错并指出行号。
 
-`--needs-approval` 默认为 false，只记录人工审批要求，不会阻止后续命令执行。真实确认及方案同步按 [delivery-flow](../skills/delivery-flow/SKILL.md#8-处理设计偏离阻塞与返工) 执行。
+`--needs-approval` 默认为 false。为 true 时，后续 `claim`、首次 `complete` 和 `skip` 会拒绝本任务及其直接下游，直到 `delivery.json.approvals` 中存在引用该决策 ID 的可用批准记录。已撤销、被替代、仍待确认或缺少 Reviewer、时间、证据的记录不放行。CLI 核验登记条件，不认证批准来源；真实确认及方案同步按 [delivery-flow](../skills/delivery-flow/SKILL.md#8-处理设计偏离阻塞与返工) 执行。
 
 ### skip：跳过无需实施的条件任务
 
@@ -133,11 +144,11 @@ CLI 检查证据字段非空，不检查 Git 修订是否存在、测试是否�
 
 ```bash
 "$COORD" skip \
-  --project "$PROJECT" --task "<条件任务 ID>" \
+  --project "$PROJECT" --delivery "$DELIVERY" --task "<条件任务 ID>" \
   --reason "现有公开类型已兼容新契约，无需修改"
 ```
 
-任务必须为 `pending`，`reason` 必填。成功后状态为 `skipped`，理由保存到 `resolution`；下游依赖检查将该任务视为已满足。CLI 不判断跳过理由和下游产物是否充分，这项核查由协调者负责。
+任务必须为 `pending`，`reason` 必填。本任务或直接上游有待批准决策时拒绝，不能借跳过操作绕过决策门禁。成功后状态为 `skipped`，理由保存到 `resolution`；下游依赖检查将该任务视为已满足。合法条件任务仍可在上游未完成时跳过，不要求取得无需使用的上游修订。CLI 不判断跳过理由和下游产物是否充分，这项核查由协调者负责。
 
 ## 控制文件字段
 

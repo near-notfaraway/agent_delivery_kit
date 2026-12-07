@@ -50,16 +50,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 		flags := flag.NewFlagSet("claim", flag.ContinueOnError)
 		flags.SetOutput(stderr)
 		project := flags.String("project", "", "path to project JSON")
+		delivery := flags.String("delivery", "", "path to the registered delivery JSON")
 		task := flags.String("task", "", "task ID")
 		owner := flags.String("owner", "", "agent owner")
 		if err := flags.Parse(args[1:]); err != nil {
 			return 2
 		}
-		if *project == "" || *task == "" || *owner == "" {
-			fmt.Fprintln(stderr, "project, task, and owner are required")
+		if *project == "" || *delivery == "" || *task == "" || *owner == "" || flags.NArg() != 0 {
+			fmt.Fprintln(stderr, "project, delivery, task, and owner are required")
 			return 2
 		}
-		if err := control.NewStore(*project).Claim(*task, *owner); err != nil {
+		if err := control.NewStore(*project).Claim(*task, *owner, *delivery); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
@@ -70,9 +71,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		flags := flag.NewFlagSet("complete", flag.ContinueOnError)
 		flags.SetOutput(stderr)
 		project := flags.String("project", "", "path to project JSON")
+		delivery := flags.String("delivery", "", "path to the registered delivery JSON")
 		task := flags.String("task", "", "task ID")
 		owner := flags.String("owner", "", "agent owner")
-		commit := flags.String("commit", "", "commit or immutable revision")
+		commit := flags.String("commit", "", "full local Git commit SHA")
 		validation := flags.String("validation", "", "validation evidence")
 		handoff := flags.String("handoff", "", "handoff summary")
 		if err := flags.Parse(args[1:]); err != nil {
@@ -82,12 +84,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "commit, validation, and handoff are required")
 			return 2
 		}
-		if *project == "" || *task == "" || *owner == "" {
-			fmt.Fprintln(stderr, "project, task, and owner are required")
+		if *project == "" || *delivery == "" || *task == "" || *owner == "" || flags.NArg() != 0 {
+			fmt.Fprintln(stderr, "project, delivery, task, and owner are required")
 			return 2
 		}
 		evidence := control.Completion{Commit: *commit, Validation: []string{*validation}, Handoff: *handoff}
-		if err := control.NewStore(*project).Complete(*task, *owner, evidence); err != nil {
+		if err := control.NewStore(*project).Complete(*task, *owner, evidence, *delivery); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
@@ -142,16 +144,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 		flags := flag.NewFlagSet("skip", flag.ContinueOnError)
 		flags.SetOutput(stderr)
 		project := flags.String("project", "", "path to project JSON")
+		delivery := flags.String("delivery", "", "path to the registered delivery JSON")
 		task := flags.String("task", "", "task ID")
 		reason := flags.String("reason", "", "reason the task is unnecessary")
 		if err := flags.Parse(args[1:]); err != nil {
 			return 2
 		}
-		if *project == "" || *task == "" || *reason == "" {
-			fmt.Fprintln(stderr, "project, task, and reason are required")
+		if *project == "" || *delivery == "" || *task == "" || *reason == "" || flags.NArg() != 0 {
+			fmt.Fprintln(stderr, "project, delivery, task, and reason are required")
 			return 2
 		}
-		if err := control.NewStore(*project).Skip(*task, *reason); err != nil {
+		if err := control.NewStore(*project).Skip(*task, *reason, *delivery); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}

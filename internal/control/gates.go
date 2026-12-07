@@ -1,0 +1,80 @@
+package control
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+)
+
+// withTaskRecords holds delivery, decision and project locks through the state write.
+func (s *Store) withTaskRecords(deliveryPath string, action func(*Store, deliveryRecord) error) error {
+	if deliveryPath == "" {
+		return fmt.Errorf("delivery path is required")
+	}
+	deliveryPath, err := filepath.EvalSymlinks(deliveryPath)
+	if err != nil {
+		return err
+	}
+	projectPath, err := filepath.EvalSymlinks(s.path)
+	if err != nil {
+		return err
+	}
+	store := NewStore(projectPath)
+	return withLock(deliveryPath, func() error {
+		var record deliveryRecord
+		if err := readJSONFile(deliveryPath, &record); err != nil {
+			return err
+		}
+		registered, _ := locateProject(deliveryPath, "", record)
+		expected, err := os.Stat(registered)
+		if err != nil {
+			return fmt.Errorf("locate registered project %s: %w", registered, err)
+		}
+		actual, err := os.Stat(projectPath)
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(expected, actual) {
+			return fmt.Errorf("delivery %s does not register project %s", deliveryPath, projectPath)
+		}
+		if record.Status == "" || (record.Version != 0 && record.Version != 1) {
+			return fmt.Errorf("delivery %s has missing status or unsupported schema version", deliveryPath)
+		}
+		return withLock(filepath.Join(filepath.Dir(projectPath), "decisions.jsonl"), func() error {
+			return withLock(projectPath, func() error {
+				return action(store, record)
+			})
+		})
+	})
+}
+
+// pendingDecisions uses the same recorded approval validity for diagnostics and writes.
+func (r deliveryRecord) pendingDecisions(decisions []Decision) []Decision {
+	var pending []Decision
+	for _, decision := range decisions {
+		if decision.NeedsApproval && !slices.ContainsFunc(r.Approvals, func(a approvalRecord) bool {
+			return a.DecisionID == decision.ID && a.usable()
+		}) {
+			pending = append(pending, decision)
+		}
+	}
+	return pending
+}
+
+// checkTaskDecisions rejects only pending decisions affecting this task or its prerequisites.
+func (s *Store) checkTaskDecisions(task Task, project *Project, record deliveryRecord) error {
+	if record.Name != "" && record.Name != project.Name {
+		return fmt.Errorf("delivery %q does not match project %q", record.Name, project.Name)
+	}
+	decisions, err := s.readDecisionLog()
+	if err != nil {
+		return err
+	}
+	for _, decision := range record.pendingDecisions(decisions) {
+		if decision.TaskID == task.ID || slices.Contains(task.DependsOn, decision.TaskID) {
+			return fmt.Errorf("task %q: decision_pending: verify approval of decision %q", task.ID, decision.ID)
+		}
+	}
+	return nil
+}

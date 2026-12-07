@@ -16,7 +16,7 @@
 go build -o "$CONTROL_DIR/bin/coordctl" ./cmd/coordctl
 ```
 
-设置 `COORD="$CONTROL_DIR/bin/coordctl"`、`PROJECT="$CONTROL_DIR/project.json"`。用 `status --delivery <实际 delivery.json> --project "$PROJECT"` 检查 `graph_issues` 并核对任务范围；旧 CLI 没有 `status` 时，用 `summary` 和逐任务 `context` 核对。文档确认真实性、授权范围和证据质量仍由协调者判断。
+设置 `COORD="$CONTROL_DIR/bin/coordctl"`、`PROJECT="$CONTROL_DIR/project.json"`、`DELIVERY="$DELIVERY_DIR/delivery.json"`，将实际路径提供给执行者。整体记录的 `control` 登记该任务图；`claim`、`complete`、`skip` 同时传入 `--delivery "$DELIVERY"`。用 `status --delivery "$DELIVERY" --project "$PROJECT"` 检查 `graph_issues` 并核对任务范围；旧 CLI 没有 `status` 时，用 `summary` 和逐任务 `context` 核对。文档确认真实性、授权范围和证据质量仍由协调者判断。
 
 命令、字段和退出码查询 [CLI 文档](../../../docs/cli.md)，阶段执行与门禁以 [delivery-flow](../SKILL.md) 及相关执行约定为准。
 

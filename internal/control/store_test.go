@@ -3,7 +3,9 @@ package control
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -24,7 +26,7 @@ func TestClaimMarksPendingTaskClaimed(t *testing.T) {
 	}
 
 	store := NewStore(projectPath)
-	if err := store.Claim("T1", "api-agent"); err != nil {
+	if err := store.Claim("T1", "api-agent", taskDelivery(t, projectPath)); err != nil {
 		t.Fatalf("Claim() error = %v", err)
 	}
 
@@ -55,7 +57,7 @@ func TestClaimRejectsTaskAlreadyClaimed(t *testing.T) {
 	}
 
 	store := NewStore(projectPath)
-	if err := store.Claim("T1", "second-agent"); err == nil {
+	if err := store.Claim("T1", "second-agent", taskDelivery(t, projectPath)); err == nil {
 		t.Fatal("Claim() error = nil, want already claimed error")
 	}
 
@@ -93,7 +95,7 @@ func TestClaimRejectsTaskWithIncompleteDependency(t *testing.T) {
 	}
 
 	store := NewStore(projectPath)
-	if err := store.Claim("T2", "service-agent"); err == nil {
+	if err := store.Claim("T2", "service-agent", taskDelivery(t, projectPath)); err == nil {
 		t.Fatal("Claim() error = nil, want incomplete dependency error")
 	}
 }
@@ -113,13 +115,28 @@ func TestCompleteRejectsMissingEvidence(t *testing.T) {
 	}
 
 	store := NewStore(projectPath)
-	if err := store.Complete("T1", "api-agent", Completion{}); err == nil {
+	if err := store.Complete("T1", "api-agent", Completion{}, taskDelivery(t, projectPath)); err == nil {
 		t.Fatal("Complete() error = nil, want missing evidence error")
 	}
 }
 
 func TestCompleteStoresEvidenceAndMarksTaskCompleted(t *testing.T) {
 	dir := t.TempDir()
+	repo := filepath.Join(dir, "api")
+	git := func(input string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Stdin = strings.NewReader(input)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("", "init", "-q", repo)
+	tree := git("", "-C", repo, "hash-object", "-w", "-t", "tree", "--stdin")
+	commit := git("tree "+tree+"\nauthor Fixture <fixture@example.test> 1700000000 +0000\ncommitter Fixture <fixture@example.test> 1700000000 +0000\n\nfixture\n",
+		"-C", repo, "hash-object", "-w", "-t", "commit", "--stdin")
 	projectPath := filepath.Join(dir, "project.json")
 	initial := `{
   "version": 1,
@@ -133,16 +150,24 @@ func TestCompleteStoresEvidenceAndMarksTaskCompleted(t *testing.T) {
 	}
 
 	store := NewStore(projectPath)
+	project, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.Tasks[0].Repo = repo
+	if err := store.save(project); err != nil {
+		t.Fatal(err)
+	}
 	evidence := Completion{
-		Commit:     "abc123",
+		Commit:     commit,
 		Validation: []string{"go test ./..."},
 		Handoff:    "API contract v2 is ready",
 	}
-	if err := store.Complete("T1", "api-agent", evidence); err != nil {
+	if err := store.Complete("T1", "api-agent", evidence, taskDelivery(t, projectPath)); err != nil {
 		t.Fatalf("Complete() error = %v", err)
 	}
 
-	project, err := store.Load()
+	project, err = store.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,8 +175,8 @@ func TestCompleteStoresEvidenceAndMarksTaskCompleted(t *testing.T) {
 	if task.Status != "completed" {
 		t.Fatalf("task status = %q, want completed", task.Status)
 	}
-	if task.Result == nil || task.Result.Commit != "abc123" {
-		t.Fatalf("task result = %#v, want commit abc123", task.Result)
+	if task.Result == nil || task.Result.Commit != commit {
+		t.Fatalf("task result = %#v, want commit %s", task.Result, commit)
 	}
 }
 
@@ -170,10 +195,11 @@ func TestSkipRequiresReasonAndRecordsResolution(t *testing.T) {
 	}
 
 	store := NewStore(projectPath)
-	if err := store.Skip("T3", ""); err == nil {
+	delivery := taskDelivery(t, projectPath)
+	if err := store.Skip("T3", "", delivery); err == nil {
 		t.Fatal("Skip() error = nil, want missing reason error")
 	}
-	if err := store.Skip("T3", "existing contract is sufficient"); err != nil {
+	if err := store.Skip("T3", "existing contract is sufficient", delivery); err != nil {
 		t.Fatalf("Skip() error = %v", err)
 	}
 
@@ -285,6 +311,7 @@ func TestConcurrentClaimAllowsOnlyOneOwner(t *testing.T) {
 	}
 
 	const contenders = 20
+	delivery := taskDelivery(t, projectPath)
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	var successes atomic.Int32
@@ -293,7 +320,7 @@ func TestConcurrentClaimAllowsOnlyOneOwner(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			if err := NewStore(projectPath).Claim("T1", string(rune('A'+i))); err == nil {
+			if err := NewStore(projectPath).Claim("T1", string(rune('A'+i)), delivery); err == nil {
 				successes.Add(1)
 			}
 		}(i)
@@ -304,6 +331,21 @@ func TestConcurrentClaimAllowsOnlyOneOwner(t *testing.T) {
 	if got := successes.Load(); got != 1 {
 		t.Fatalf("successful claims = %d, want 1", got)
 	}
+}
+
+func taskDelivery(t *testing.T, project string) string {
+	t.Helper()
+	path := filepath.Join(filepath.Dir(project), "delivery.json")
+	data, err := json.Marshal(map[string]any{
+		"name": "demo", "status": "developing", "control": map[string]string{"project": project},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func TestContextIncludesDependencyHandoff(t *testing.T) {

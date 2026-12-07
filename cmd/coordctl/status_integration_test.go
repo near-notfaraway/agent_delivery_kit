@@ -28,15 +28,26 @@ func TestStatusResumesWithCurrentApprovedRevision(t *testing.T) {
 	}
 	git("", "init", "-q", repo)
 	tree := git("", "-C", repo, "hash-object", "-w", "-t", "tree", "--stdin")
-	object := func(parent string) string {
-		header := "tree " + tree + "\n"
+	object := func(parent, commitTree string) string {
+		header := "tree " + commitTree + "\n"
 		if parent != "" {
 			header += "parent " + parent + "\n"
 		}
 		return git(header+"author Fixture <fixture@example.test> 1700000000 +0000\ncommitter Fixture <fixture@example.test> 1700000000 +0000\n\nfixture\n", "-C", repo, "hash-object", "-w", "-t", "commit", "--stdin")
 	}
-	original := object("")
-	repaired := object(original)
+	blob := git("original\n", "-C", repo, "hash-object", "-w", "--stdin")
+	originalTree := git("100644 blob "+blob+"\tfeature\n", "-C", repo, "mktree")
+	base := object("", tree)
+	original := object(base, originalTree)
+	repaired := object(original, originalTree)
+	baseBlob := git("unrelated\n", "-C", repo, "hash-object", "-w", "--stdin")
+	newBaseTree := git("100644 blob "+baseBlob+"\tbaseline\n", "-C", repo, "mktree")
+	newBase := object(base, newBaseTree)
+	rebasedTree := git("100644 blob "+baseBlob+"\tbaseline\n100644 blob "+blob+"\tfeature\n", "-C", repo, "mktree")
+	rebased := object(newBase, rebasedTree)
+	changedBlob := git("original \n", "-C", repo, "hash-object", "-w", "--stdin")
+	changedTree := git("100644 blob "+baseBlob+"\tbaseline\n100644 blob "+changedBlob+"\tfeature\n", "-C", repo, "mktree")
+	changed := object(newBase, changedTree)
 	controlDir := filepath.Join(dir, "legacy-control")
 	if err := os.Mkdir(controlDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -61,6 +72,9 @@ func TestStatusResumesWithCurrentApprovedRevision(t *testing.T) {
 	approval := `{"id":"A1","correction_id":"C1","reviewer":"user","at":"today","evidence":"review.md"}`
 	decision := `{"id":"A2","decision_id":"D1","reviewer":"user","at":"today","evidence":["review.md"]}`
 	correction := fmt.Sprintf(`[{"id":"C1","task_id":"api","repo":"api","commit":%q,"review":"review.md","validation":"test.md","approval_id":"A1"}]`, repaired)
+	rebaseCorrection := fmt.Sprintf(`[{"id":"C1","task_id":"api","repo":"api","original_task_commit":%q,
+		"original_baseline_commit":%q,"parent_commit":%q,"commit":%q,"approved_delta_equivalent":true,
+		"review":"review.md","validation":"test.md","approval_id":"A1"}]`, original, base, newBase, rebased)
 	cases := []struct {
 		name, input, consume, source, issue string
 		ready                               []string
@@ -74,6 +88,16 @@ func TestStatusResumesWithCurrentApprovedRevision(t *testing.T) {
 		{"correction approval still pending", delivery(repaired, correction, "["+strings.Replace(approval, `{"id"`, `{"status":"pending","id"`, 1)+","+decision+"]"), "", "", "reconcile_correction", []string{"other"}, false},
 		{"recorded pointer missing in Git", delivery(strings.Repeat("1", 40), "[]", "["+decision+"]"), "", "", "unverified_delivery_commit", []string{"other"}, false},
 		{"repaired and approved", delivery(repaired, correction, "["+approval+","+decision+"]"), repaired, "delivery_commit", "", []string{"sdk", "other"}, false},
+		{"unapproved rebase", delivery(rebased, rebaseCorrection, "["+decision+"]"), "", "", "reconcile_correction", []string{"other"}, false},
+		{"rebase review missing", delivery(rebased, strings.Replace(rebaseCorrection, `"review":"review.md"`, `"review":null`, 1), "["+approval+","+decision+"]"), "", "", "reconcile_correction", []string{"other"}, false},
+		{"rebase validation missing", delivery(rebased, strings.Replace(rebaseCorrection, `"validation":"test.md"`, `"validation":null`, 1), "["+approval+","+decision+"]"), "", "", "reconcile_correction", []string{"other"}, false},
+		{"rebase equivalence not recorded", delivery(rebased, strings.Replace(rebaseCorrection, `"approved_delta_equivalent":true`, `"approved_delta_equivalent":false`, 1), "["+approval+","+decision+"]"), "", "", "unverified_delivery_commit", []string{"other"}, false},
+		{"rebase baseline missing", delivery(rebased, strings.Replace(rebaseCorrection, base, strings.Repeat("2", 40), 1), "["+approval+","+decision+"]"), "", "", "unverified_delivery_commit", []string{"other"}, false},
+		{"rebase baseline unrelated", delivery(rebased, strings.Replace(rebaseCorrection, base, changed, 1), "["+approval+","+decision+"]"), "", "", "unverified_delivery_commit", []string{"other"}, false},
+		{"changed rebase delta", delivery(changed, strings.Replace(rebaseCorrection, rebased, changed, 1), "["+approval+","+decision+"]"), "", "", "unverified_delivery_commit", []string{"other"}, false},
+		{"cancelled rebase", delivery(rebased, strings.Replace(rebaseCorrection, `{"id"`, `{"status":"cancelled","id"`, 1), "["+approval+","+decision+"]"), "", "", "unverified_delivery_commit", []string{"other"}, false},
+		{"approved equivalent rebase", delivery(rebased, rebaseCorrection, "["+approval+","+decision+"]"), rebased, "delivery_commit", "", []string{"sdk", "other"}, false},
+		{"approved rebase with later repair", delivery(object(rebased, rebasedTree), rebaseCorrection, "["+approval+","+decision+"]"), object(rebased, rebasedTree), "delivery_commit", "", []string{"sdk", "other"}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

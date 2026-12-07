@@ -120,7 +120,7 @@ mainAgent 直接执行 [repository-preparation](../repository-preparation/SKILL.
   --original "$ORIGINAL" --problem "$PROBLEM" --choice "$CHOICE" --needs-approval
 ```
 
-确实无需审批的局部实现选择可省略 `--needs-approval`，仍记录依据。影响需求、跨仓库契约、兼容、权限或发布方式的变化必须暂停受影响任务并取得确认；独立任务可继续。当前 `needs_approval` 只是日志标记，协调者负责执行门禁。
+确实无需审批的局部实现选择可省略 `--needs-approval`，仍记录依据。影响需求、跨仓库契约、兼容、权限或发布方式的变化必须暂停受影响任务并取得确认；独立任务可继续。CLI 按[决策门禁](../../docs/cli.md#decide记录设计偏离)阻止相关认领、首次完成和跳过；实际写入暂停、批准来源与范围仍由协调者核验。
 
 实际审批写入 Review 和 `delivery.json.approvals`，引用决策 ID；不改写历史 `decisions.jsonl`。确认后只更新受影响的正文和执行说明。文档 writer 按所属阶段维护版本，并按[正文同步规则](../_shared/references/document-sync.md)处理关联文档；mainAgent 按第 3 节登记已核实事实。
 
@@ -131,7 +131,7 @@ mainAgent 直接执行 [repository-preparation](../repository-preparation/SKILL.
 条件任务确实不需要实施时，协调者核对范围与下游所需证据，再运行：
 
 ```bash
-"$COORD" skip --project "$PROJECT" --task "$TASK_ID" --reason "$REASON"
+"$COORD" skip --project "$PROJECT" --delivery "$DELIVERY" --task "$TASK_ID" --reason "$REASON"
 ```
 
 流程中仅对仍为 `pending`、未执行且判断依据充分的条件任务使用 `skip`，不能借此结束失败、遗漏或仍有人执行的任务。CLI 将 skipped 依赖视为满足，必须确认下游不依赖被跳过任务的实际产物；本流程约束不代表 CLI 已强制全部条件。

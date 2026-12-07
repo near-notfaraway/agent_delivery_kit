@@ -149,13 +149,7 @@ func ReadDeliveryStatus(deliveryPath, projectPath string) (DeliveryStatus, error
 	if err != nil {
 		return DeliveryStatus{}, err
 	}
-	for _, decision := range decisions {
-		if decision.NeedsApproval && !slices.ContainsFunc(record.Approvals, func(a approvalRecord) bool {
-			return a.DecisionID == decision.ID && a.usable()
-		}) {
-			status.PendingDecisions = append(status.PendingDecisions, decision)
-		}
-	}
+	status.PendingDecisions = append(status.PendingDecisions, record.pendingDecisions(decisions)...)
 	status.readTasks(store, project, record)
 	return status, nil
 }
