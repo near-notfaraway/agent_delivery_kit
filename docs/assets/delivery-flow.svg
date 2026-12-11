@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="390" viewBox="0 0 1120 390" role="img" aria-labelledby="title description">
   <title id="title">Agent Delivery Kit 交付流程</title>
-  <desc id="description">需求确认后开展方案设计，方案确认后准备隔离仓库和控制材料。按依赖逐任务实现、验证、评审和授权提交，成功执行 complete 后解锁下游。全部任务结束后进行集成验收，形成交付报告。独立任务可以并行。</desc>
+  <desc id="description">需求确认后开展方案设计，方案确认后准备隔离仓库和控制材料。逐任务实现、验证和技术评审，授权提交后核验固定交接并完成任务。协调者同步当前修订后调度下游；独立任务可以并行。全部任务结束后按实际运行版本做最终集成验收，形成交付报告。</desc>
   <rect width="1120" height="390" rx="10" fill="#f8fafc"/>
   <g font-family="system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">
     <text x="28" y="49" font-size="30" font-weight="650" fill="#0f172a">从需求确认到交付</text>
@@ -41,9 +41,9 @@
       <text x="236" y="257">用户确认方案</text>
       <text x="426" y="225">隔离 worktree</text>
       <text x="426" y="257">执行控制材料</text>
-      <text x="620" y="225">实现 · 验证 · Review</text>
-      <text x="620" y="257">授权提交 → complete</text>
-      <text x="922" y="225">固定修订联调</text>
+      <text x="620" y="225">实现 · 验证 · 技术评审</text>
+      <text x="620" y="257">授权提交 · 验证交接 · 完成</text>
+      <text x="922" y="225">核验实际运行版本</text>
     </g>
     <g font-family="ui-monospace, 'SFMono-Regular', Consolas, monospace" font-size="16" fill="#475569">
       <text x="46" y="225">requirement.md</text>
@@ -51,6 +51,6 @@
       <text x="922" y="257">delivery-report.md</text>
     </g>
     <path d="M 28 326 H 1092" stroke="#cbd5e1"/>
-    <text x="28" y="358" font-size="18" fill="#334155">独立任务可并行；有依赖的任务等待上游 complete 成功。</text>
+    <text x="28" y="358" font-size="18" fill="#334155">独立任务可并行；核验上游完成并同步当前交付修订后，再调度下游。</text>
   </g>
 </svg>

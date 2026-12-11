@@ -1,6 +1,6 @@
 # 当前交付修订、恢复与返工
 
-以下是协调者的记录约定，不改变 version 1 任务状态。整体记录通过 [统一写入入口](delivery-records.md) 更新；已有 `project.json`、任务 `result` 和 `decisions.jsonl` 的语义保持不变。
+协调者核实当前交付修订及下游输入时读第 1 节；需要续接已完成任务的修复或中断的写入时，按本次动作查第 2 或第 3 节。协调者负责整体记录的写入；已有 `project.json`、任务 `result` 和 `decisions.jsonl` 的语义保持不变。
 
 ## 1. 历史任务与当前交付
 
@@ -20,23 +20,22 @@
 |---|---|
 | `repositories[]` | `delivery_commit` 完整 SHA；`delivery_review` / `delivery_validation` 为该修订的证据入口 |
 | `corrections[]` | 稳定 `id`、`task_id`、`repo`、`owner`、`original_task_commit`、`parent_commit`、`commit`、`review`、`validation`、`approval_id`、`affected_task_ids`、`at` |
-| `approvals[]` | 结构按 [整体交付记录](delivery-records.md) 的字段约定；修复确认通过 `correction_id` 关联，不生成第二套批准字段 |
+| `approvals[]` | 结构按 [整体交付记录](delivery_records.md) 的字段约定；修复确认通过 `correction_id` 关联，不生成第二套批准字段 |
 
 首次完成的指针不需要伪造 correction。修复记录可以先保存原因和范围，尚未形成的提交/批准字段保持 null；真实完成后补齐同一 `id`。`approval_id` 只引用实际存在且覆盖范围的确认，不能生成批准事实。
 
-下游恢复、集成或发布准备时，优先用 [`status --delivery`](../../../docs/cli.md) 核对当前交付修订、需补齐的修复记录和待确认决策；`context` 仍用于读取任务合同和历史交接。旧 CLI 没有 `status` 时，直接核对当前指针、corrections 和批准记录。上游合同变化仍须核查受影响下游及其复验范围。
+协调者为下游恢复、集成或发布准备输入时，优先用 [`status --delivery`](../../../docs/cli.md) 核对当前交付修订、需补齐的修复记录和待确认决策；`context` 仍用于读取任务合同和历史交接。旧 CLI 没有 `status` 时，直接核对当前指针、corrections 和批准记录。上游合同变化仍须核查受影响下游及其复验范围。
 
 ## 2. 已完成任务的修复
 
 1. 记录原任务、失败证据、原因分类、用户缺陷确认及处理范围、合同和下游影响。已明确覆盖本轮的处理安排直接沿用；确认仍在已授权需求范围内，行为或验收变化按设计偏离流程处理。不将未定位异常或测试/环境问题直接归为业务代码缺陷。
-2. 默认复用原需求分支/worktree。检查真实源、记录基线、分支/HEAD、未提交改动、唯一写入者和活跃验证占用。旧写入者停止后续接原工作，不为保护历史 result 冻结正常迭代。
-   原工作区已按[交付收尾](delivery-closeout.md)移除时，按[仓库准备](../../repository-preparation/SKILL.md)从已核实的当前交付修订准备工作区，保留原准备、完成及移除事实；归档控制快照仅供历史读取，不重新调度其中的旧任务。
+2. 优先复用原需求分支/worktree，按[仓库准备输入](../../repository-preparation/assets/preparation_template.md#输入)组织本轮信息，调用 [repository-preparation](../../repository-preparation/SKILL.md) 核验后续接。原工作区已按[交付收尾](delivery_closeout.md)移除时，先按第 1 节核实当前交付修订，将其作为重建起点提供；归档控制快照仅供历史读取。
 3. 只有确有并发、基线或隔离需要时另建工作区，并保存其与原需求修订的关系；不另建临时修复分支作为默认流程。
-4. 实现、交付评审、验证和提交授权仍按本修复的实际范围推进；旧任务批准不自动覆盖新差异。无任务图变化的修复不默认升级为任务图维护。
-5. 新增真实 commit，核验父提交、冻结内容和证据，更新同一 correction 记录及 `delivery_commit`。保留原任务 `result`。
+4. 实现、任务技术评审、验证和提交授权仍按本修复的实际范围推进；旧任务批准不自动覆盖新差异。无任务图变化的修复不默认升级为任务图维护。
+5. 新增真实 commit，核验父提交、冻结内容和证据，更新同一 correction 记录及 `delivery_commit`。
 6. 立即读取 `summary` 并核查受影响下游；仍未完成的可执行任务继续调度，已完成下游不重新 claim，以必要复验及修复证据维护。修改依赖或任务边界确有必要时另走安全计划维护，不能手改活跃任务图。
 
-修复提交后，将当前交付修订、原失败场景和受影响范围交给[集成验收](../../integration-validation/SKILL.md#4-返工与受影响范围复验)，沿用户所选路径复验。
+修复提交后，按[验收调用输入](../../integration-validation/SKILL.md#调用输入)交接当前交付修订、原失败场景和受影响范围，安排沿用户所选路径的功能复验。
 
 问题未解决或必需复验未完成时不能宣称整体完成；若原整体已完成，记录真实状态变化与恢复原因，再进入相应开发或验证阶段，不改写历史完成记录。
 
@@ -59,7 +58,7 @@
 
 ## 4. 写入与去重
 
-`delivery.json` 的唯一协调者和写入方式按 [整体交付记录](delivery-records.md)。恢复不改变该边界；子 Agent 返回结果，不并发维护整体状态。
+`delivery.json` 的唯一协调者和写入方式按 [整体交付记录](delivery_records.md)。恢复不改变该边界；子 Agent 返回结果，不并发维护整体状态。
 
 批准和 correction 在首次记录时采用稳定 ID，重复录入前按 ID 及实际证据查找；相同事件补齐原项，不重复追加。旧记录无 ID 时，按阶段、任务/决策/修复范围、真实批准依据匹配，不能仅按一句相同回复合并不同批准。发现相同 ID 指向不同事实先解决冲突。
 
@@ -69,4 +68,4 @@
 
 这些可选记录不要求旧实例迁移；恢复时兼容缺字段，模板更新不重建活跃交付。
 
-恢复辅助脚本和中间载荷遵循 [产物管理](../../_shared/references/artifact-management.md)。重试不复制一套新状态清单或记录脚本：先确认当前入口、稳定事件 ID 和实际已完成副作用，再补缺失记录。历史 manifest 保留其对应修订，当前入口引用有效证据；旧目录布局不触发迁移或历史清理。
+重试先确认当前入口、稳定事件 ID 和实际已完成副作用，再补缺失记录。辅助脚本和中间载荷按[产物分类](../../_shared/references/artifact_management.md#1-创建前先分类)存放；恢复时需要复用或补建材料，再查[复制与冻结规则](../../_shared/references/artifact_management.md#3-控制复制冻结与脚本数量)。

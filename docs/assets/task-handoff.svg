@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="420" viewBox="0 0 1120 420" role="img" aria-labelledby="title description">
   <title id="title">API 与 SDK 的任务依赖和交接示例</title>
-  <desc id="description">虚构任务 sdk 依赖 api。api-agent 实现、验证、评审并获授权提交后，执行 complete，将 commit、validation 和 handoff 保存到 project.json 的 result。summary 随后将 sdk 列为 ready，sdk 执行者通过 context 读取交接证据，成功 claim 后适配 Item 类型。ready 是计算结果，不是持久化任务状态。</desc>
+  <desc id="description">虚构任务 sdk 依赖 api。api-agent 实现、验证、评审并获授权提交后，核验固定交接，再用 complete 将 commit、validation 和 handoff 保存到 project.json 的 result。协调者同步当前修订，读取 summary 并分派任务。sdk 执行者读取 context 中的原交接证据，另核对当前修订，成功 claim 后实施。ready 是计算结果，不是持久化任务状态。</desc>
   <rect width="1120" height="420" rx="10" fill="#f8fafc"/>
   <g font-family="system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">
     <text x="32" y="49" font-size="30" font-weight="650" fill="#0f172a">API → SDK：依赖如何解锁</text>
@@ -34,7 +34,7 @@
       <text x="512" y="286">契约与获取证据</text>
       <text x="392" y="328">保存在 project.json</text>
       <text x="780" y="220">summary：进入 ready 列表</text>
-      <text x="780" y="253">context：读取 api 交接证据</text>
+      <text x="780" y="253">核对上游证据与当前修订</text>
       <text x="780" y="286">claim：认领后适配 Item 类型</text>
     </g>
     <g font-family="ui-monospace, 'SFMono-Regular', Consolas, monospace" font-size="18" fill="#334155">
@@ -45,6 +45,6 @@
       <text x="780" y="328">pending → claimed</text>
     </g>
     <path d="M 32 375 H 1088" stroke="#cbd5e1"/>
-    <text x="32" y="403" font-size="18" fill="#334155">依赖 api 完成前，sdk 的 claim 会被拒绝；Git commit 本身不会解锁依赖。</text>
+    <text x="32" y="403" font-size="18" fill="#334155">协调者核验上游完成并同步当前修订后，再调度 sdk；认领仍以 claim 实际检查为准。</text>
   </g>
 </svg>

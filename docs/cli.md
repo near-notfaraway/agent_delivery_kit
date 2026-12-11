@@ -75,7 +75,7 @@ coordctl status --delivery /path/to/delivery.json --project /path/to/legacy/proj
 
 如果只缺当前指针、历史结果唯一且本地 Git 可核验，`status` 给出历史结果及 `record_delivery_commit` 提示，无需重放 `complete`。如果已有相关修复而指针、修复包含关系或评审/验证/批准记录不齐，就不给出 `consume_commit`，只提示补齐，不从 HEAD 猜测，也不回退到历史结果。
 
-已批准的 rebase 可按[恢复与返工](../skills/delivery-flow/references/recovery-and-corrections.md)登记两组基线和等价标记。CLI 实际比较完整补丁，并核对批准与证据；等价重写可消费，缺记录或差异不一致时继续阻止依赖消费。
+已批准的 rebase 可按[恢复与返工](../skills/delivery-flow/references/recovery_and_corrections.md)登记两组基线和等价标记。CLI 实际比较完整补丁，并核对批准与证据；等价重写可消费，缺记录或差异不一致时继续阻止依赖消费。
 
 `status` 不创建锁、不修改文件、不从远端获取对象。成功读取并返回诊断时退出码为 `0`，因此自动化应检查 `graph_issues`、`blocked_by` 和 `next_action`；无法读取或解析记录时退出码为 `1`。这是查询时的视图，不能替代实际 `claim`、批准真实性核验或下游依赖解析验证。
 
@@ -93,7 +93,7 @@ coordctl status --delivery /path/to/delivery.json --project /path/to/legacy/proj
 "$COORD" context --project "$PROJECT" --task T1
 ```
 
-返回 JSON：`task` 包含任务目标、仓库、验收与交接要求，`dependencies` 包含直接上游任务及其已保存的完成结果。它不自动纳入后续修复；当前修订和有效批准按 [恢复约定](../skills/delivery-flow/references/recovery-and-corrections.md) 读取。
+返回 JSON：`task` 包含任务目标、仓库、验收与交接要求，`dependencies` 包含直接上游任务及其已保存的完成结果。它不自动纳入后续修复；当前修订和有效批准按 [恢复约定](../skills/delivery-flow/references/recovery_and_corrections.md) 读取。
 
 ### claim：认领任务
 
@@ -110,7 +110,7 @@ coordctl status --delivery /path/to/delivery.json --project /path/to/legacy/proj
 ```bash
 "$COORD" complete \
   --project "$PROJECT" --delivery "$DELIVERY" --task T1 --owner api-agent \
-  --commit "<已验收的完整 Git SHA>" \
+  --commit "<本任务已核验的完整 Git SHA>" \
   --validation "<实际运行的验证及结果>" \
   --handoff "<固定依赖版本、获取方式及下游说明>"
 ```
@@ -119,7 +119,7 @@ coordctl status --delivery /path/to/delivery.json --project /path/to/legacy/proj
 
 首次完成前，CLI 拒绝本任务或直接上游的待批准决策，并核验完整 Git SHA 在指定 worktree 中确为本地 commit 对象；不从远端获取对象。提交不存在或检查失败时，任务保持 `claimed`，下游不解锁。已完成任务的完全相同重试仍直接成功，不因后续决策或工作区变化改写历史结果。
 
-验证和交接字段仍只检查非空；CLI 不证明测试真实运行、批准覆盖当前差异或下游实际取得产物。实际差异评审、验证与授权由 [delivery-review](../skills/delivery-review/SKILL.md) 和交付流程落实。仅有 Git commit 不解锁依赖，成功执行 `complete` 后下游才可认领。
+验证和交接字段只检查非空。按[单仓交接步骤](../skills/task-execution/SKILL.md#5-授权提交与完成交接)核验真实提交、授权、验证和下游获取证据；[集成验收](../skills/integration-validation/SKILL.md)另核对实际功能。提交本身不解锁依赖。`complete` 使任务满足依赖的状态条件；协调者核验结果并同步当前交付修订后再调度，下游仍须通过 `claim` 的实际检查。
 
 ### decide：记录设计偏离
 
@@ -152,7 +152,7 @@ coordctl status --delivery /path/to/delivery.json --project /path/to/legacy/proj
 
 ## 控制文件字段
 
-[空任务模板](../templates/project.template.json) 和 [两任务示例](../README.md#任务与交接示例) 展示了 version 1 格式。初始化任务图按确认方案生成；运行后通过 CLI 修改任务状态。
+[空任务模板](../templates/project_template.json) 和 [两任务示例](../README.md#任务与交接示例) 展示了 version 1 格式。初始化任务图按确认方案生成；运行后通过 CLI 修改任务状态。
 
 | 项目字段 | 含义 |
 |---|---|
@@ -187,4 +187,4 @@ coordctl status --delivery /path/to/delivery.json --project /path/to/legacy/proj
 | `1` | 读写、任务、依赖、所有者或 JSON 输出等操作失败 |
 | `2` | 命令不存在、参数解析失败或必填参数缺失 |
 
-CLI 不自动重试。中断、部分成功、已认领任务和已完成任务的修复按 [恢复与返工](../skills/delivery-flow/references/recovery-and-corrections.md) 核对实际状态后续接。同一控制目录的所有写入者应使用同一版本的 `coordctl`；现有需求的旧二进制不会自动获得这些保护。
+CLI 不自动重试。中断、部分成功、已认领任务和已完成任务的修复按 [恢复与返工](../skills/delivery-flow/references/recovery_and_corrections.md) 核对实际状态后续接。同一控制目录的所有写入者应使用同一版本的 `coordctl`；现有需求的旧二进制不会自动获得这些保护。

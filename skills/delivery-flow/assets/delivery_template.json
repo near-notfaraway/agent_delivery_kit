@@ -10,7 +10,6 @@
   "created_at": "",
   "updated_at": "",
   "coordinator": null,
-  "sources": [],
   "documents": {
     "requirement": {
       "path": "requirement.md",
