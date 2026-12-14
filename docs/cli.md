@@ -30,7 +30,7 @@ coordctl delivery-update \
   --expected-sha256 "<读取快照的 SHA-256>"
 ```
 
-三个参数均必填。`--patch` 为 JSON 对象，按 JSON Merge Patch 语义递归合并：未涉及字段保留，`null` 删除字段，数组整体替换；修改数组时必须保留仍有效的历史项及未修改的未知字段。数值精度不因解析而丢失。
+通用写入使用上述三个必填参数。`--patch` 为 JSON 对象，按 JSON Merge Patch 语义递归合并：未涉及字段保留，`null` 删除字段，数组整体替换；修改数组时必须保留仍有效的历史项及未修改的未知字段。数值精度不因解析而丢失。
 
 按以下顺序保存读取快照、据此核对事实并准备 `/path/to/patch.json`，再从这份快照计算摘要并写入：
 
@@ -53,6 +53,25 @@ CLI 解析实际目标路径，使目录和文件的符号链接别名共用目�
 创建记录时，以填好的交付模板作为补丁，传 `--expected-sha256 absent`。目标已存在时拒绝覆盖；父目录须先存在。损坏的 JSON、非对象补丁或记录、无效摘要和读写失败都返回 `1`，不覆盖原记录。命令不核验批准真实性、不自动推断阶段或追加历史。
 
 控制目录尚未生成、旧二进制缺少此命令或归档已移除二进制时，在 `KIT_DIR` 运行 `go run ./cmd/coordctl delivery-update` 并传相同参数，不重建控制目录或覆盖活跃二进制。快照和补丁放在临时目录，用后清理。接入旧写入方式前先停止旧协调者和脚本；确认无人打开或使用后才删除 `.delivery.lock` 等旧锁，CLI 不自动删除它们。所有写入者必须切换到该命令，直接写文件仍能绕过文件锁。
+
+#### 记录修复提交与推送
+
+已形成修复提交，且 `corrections` 中已有对应修复记录时，用以下参数代替 `--patch`：
+
+```bash
+"$COORD" delivery-update \
+  --delivery "$DELIVERY" --expected-sha256 "$EXPECTED_SHA256" \
+  --correction "$CORRECTION_ID" --commit "$COMMIT" \
+  --push-evidence "$PUSH_EVIDENCE"
+```
+
+`--commit` 为完整本地 Git SHA；`--push-evidence` 可省略，路径相对整体记录或使用绝对路径，实际文件须位于需求目录内。摘要仍从此前读取并核验的快照取得；这些参数不能与 `--patch` 混用。
+
+命令核对唯一修复及仓库、关联本次修复的有效批准记录、非空评审和验证引用，以及提交对原任务、记录父提交和当前交付修订的包含关系。沿用现有 Git 及等价 rebase 核验，集中更新该 correction 的 `commit`、仓库的 `delivery_commit` / `delivery_review` / `delivery_validation` 和 `updated_at`，保留未知字段、数值精度和历史项。
+
+可选推送 JSON 使用已有 `pushes` 字段：`repo`、`remote`、完整 `ref`、`commit`、`remote_commit`、`purpose`、`result`、`verified_at`。仅接受 `pushed` / `already_synced`，仓库、提交与分支须一致，时间为 RFC 3339；`purpose` 采用既有三种用途。CLI 以仓库、remote/ref 和完整 commit 匹配已有项，补齐同一事件或追加新修订，将输入文件登记为 `evidence`，不复制命令日志到整体记录。已有成功且远端 SHA 一致的项只补缺失字段，保留首次结果、用途和证据。
+
+修复和推送补丁经同一版本检查、文件锁及原子写入一次保存；任一条件失败均不更新记录。命令不执行 commit、push 或网络查询，不认证批准人、审阅正文或日志真实性，也不推定阶段、验收通过或修改原任务结果。实际 Git 和远端核验仍由协调者先完成；其他整体字段继续使用通用补丁。
 
 ### status：检查整体交付和恢复位置
 

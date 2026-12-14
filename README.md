@@ -190,7 +190,7 @@ Skills 指导 Agent 执行各阶段，模板组织输入和产出，`coordctl` �
 | 阶段执行者 | 在分配范围内整理文档、编码、评审或验收，并返回证据 |
 | `coordctl` | 管理任务认领、依赖、完成和决策日志，提供整体状态查询及加锁更新入口 |
 
-[`review_evidence.py`](skills/_shared/scripts/review_evidence.py) 从同一候选重建累计与增量差异；[`review_scope.py`](skills/_shared/scripts/review_scope.py) 检查变更块目的覆盖及需求外授权关联。两者帮助评审者定位遗漏并核对记录，实际业务判断和批准仍由相应执行者及用户完成。
+[`review_evidence.py`](skills/_shared/scripts/review_evidence.py) 从同一候选重建累计与增量差异；[`review_scope.py`](skills/_shared/scripts/review_scope.py) 检查累计或增量的变更块目的覆盖及需求外授权关联。两者帮助评审者定位遗漏并核对记录，实际业务判断和批准仍由相应执行者及用户完成。
 
 你通常通过对话使用工具包，无需手写任务图或逐条运行状态命令。需要查看或接入自动化时，再查 [CLI 参考](docs/cli.md)。
 

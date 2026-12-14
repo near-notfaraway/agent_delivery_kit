@@ -267,6 +267,11 @@ def freeze(args):
                         patches={name: digest(data) for name, data in outputs.items()},
                         changes=change_inventory(outputs["cumulative.diff"], base, tree),
                         checks=summarize_checks(args.checks, tree))
+        if previous_identity is not None:
+            manifest["incremental_changes"] = change_inventory(
+                outputs["incremental.diff"], previous_tree, tree)
+            manifest["incremental_changed_files"] = list(map(
+                os.fsdecode, sorted(paths(diff(previous_tree, tree, "--name-only", "-z")))))
 
     outputs["manifest.json"] = (json.dumps(manifest, indent=2) + "\n").encode()
     out.mkdir(mode=0o700)

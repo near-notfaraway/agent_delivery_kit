@@ -34,7 +34,7 @@ python3 "$KIT_DIR/skills/_shared/scripts/review_evidence.py" \
 
 首轮省略 `--previous-*`，累计差异也作为首轮增量；后续必须从真实批准记录取得上一基准。已提交的上一获批内容可改用 `--previous-commit`。默认从工作树取最终文件内容，检查暂存和未暂存的变化；未跟踪文件只通过可重复的 `--include <仓库相对路径>` 纳入，逐项复核摘要中的 `omitted_untracked`。固定提交用 `--candidate-commit`；离线回放用 `--candidate-patch` 和 `--candidate-sha256`，补丁须相对同一开发基线。提交参数均须完整 SHA。补丁摘要从固定记录读取，不能用手头任意文件的现算摘要代替批准记录。
 
-输出目录须位于业务 worktree 外且尚不存在。`manifest.json` 保存两端身份、候选树、累计文件清单、补丁摘要、验证结果和 `changes` 变更块清单。文本按 hunk 列出，文件属性、二进制及无文本块的变化单列；每块的 `id` 绑定基线、候选树、文件及块内容。工具在临时 Git 仓库重建两份差异并核对同一候选树，不动真实暂存区。工作树模式按文件实际字节冻结；稀疏、冲突、假定未改的索引条目会报错，涉及子模块、清洁过滤器或需换行转换的输入时改用固定提交或现有已核验的冻结补丁，不把该模式当作提交内容的证明。
+输出目录须位于业务 worktree 外且尚不存在。`manifest.json` 保存两端身份、候选树、累计文件清单、补丁摘要、验证结果和 `changes` 变更块清单；提供上一获批输入时，另有 `incremental_changes` 和 `incremental_changed_files`。文本按 hunk 列出，文件属性、二进制及无文本块的变化单列；每块的 `id` 绑定差异起点、候选树、文件及块内容。工具在临时 Git 仓库重建两份差异并核对同一候选树，不动真实暂存区。工作树模式按文件实际字节冻结；稀疏、冲突、假定未改的索引条目会报错，涉及子模块、清洁过滤器或需换行转换的输入时改用固定提交或现有已核验的冻结补丁，不把该模式当作提交内容的证明。
 
 有现成 runner 结果时可用 `--checks` 传入 JSON 数组，从原记录取值。每项含 `name`、`kind`（`test`、`build`、`static`、`tool`、`integration`）、`mode`（`run`、`reused`、`not_run`）。实跑或复用提供与结果对应的 `tree`、原命令 `exit` 和 `evidence` 文件路径；`test` 提供 `counts` 对象及其中的 `pass`、`fail`、`skip`。复用另提供 `equivalence` 证据文件。文件路径可相对输入 JSON。失败可带 `comparison_tree` 和 `exception` 供复核；它们不改变失败结果。未运行的必需检查显式列为 `not_run`。没有可直接转换的记录时仍沿用现有验证入口，空数组不表示验证通过。
 
@@ -60,7 +60,9 @@ python3 "$KIT_DIR/skills/_shared/scripts/review_scope.py" \
   --evidence "$ATTEMPT/review-evidence" --review "$REVIEW_JSON"
 ```
 
-脚本从累计补丁重新枚举变更块，核对摘要和目的记录，拒绝漏项、重复归属、未知块、旧候选、未确认目的、缺依据和未说明的排除。代码变动后先重新冻结，再针对新候选核对目的；读取旧证据只能检查旧候选，不能证明当前工作树未变。
+默认从累计补丁重新枚举变更块；已有上一获批固定输入、修复评审已核对对通过范围的影响时，使用 `--diff incremental`，目的记录中的 `changes` 取自 `incremental_changes`，未变化的目的和结论引用原评审。该模式仍校验累计补丁摘要，另核对增量摘要、上一输入、增量文件与变更块清单；输出保留 `cumulative_sha256` 并增加 `incremental_sha256`，不能把增量覆盖通过称为累计范围已重新审阅。
+
+脚本拒绝漏项、重复归属、未知块、旧候选、未确认目的、缺依据和未说明的排除。代码变动后先重新冻结，再针对新候选核对目的；读取旧证据只能检查旧候选，不能证明当前工作树未变。
 
 尚未获授权的低、中严重度需求外改动返回 `remove_extra`，移除后重新冻结和核对。高严重度返回 `authorization_required` 及该目的的 `authorization_keys`。mainAgent 按真实范围组织用户决定；通过现有 `coordctl decide --needs-approval` 登记，在 `--choice` 中以独立空白分隔的 `review-scope:<对应键>` 关联具体改动。该键绑定基线、候选树、变更块、目的、严重程度、问题说明及依据文件内容，不能用它代替向用户说明问题。用户明确允许后，通过既有整体记录入口保存引用该决策的批准。
 

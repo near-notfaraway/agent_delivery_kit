@@ -26,13 +26,26 @@ func run(args []string, stdout, stderr io.Writer) int {
 		flags.SetOutput(stderr)
 		delivery := flags.String("delivery", "", "path to delivery JSON")
 		patchPath := flags.String("patch", "", "path to JSON merge patch")
+		correction := flags.String("correction", "", "existing correction ID to record")
+		commit := flags.String("commit", "", "full local correction commit SHA")
+		pushEvidence := flags.String("push-evidence", "", "verified push result JSON, relative to delivery")
 		expected := flags.String("expected-sha256", "", "SHA-256 of the read snapshot, or absent for creation")
 		if err := flags.Parse(args[1:]); err != nil {
 			return 2
 		}
-		if *delivery == "" || *patchPath == "" || *expected == "" || flags.NArg() != 0 {
-			fmt.Fprintln(stderr, "usage: coordctl delivery-update --delivery <path> --patch <path> --expected-sha256 <digest|absent>")
+		if *delivery == "" || *expected == "" || flags.NArg() != 0 ||
+			(*patchPath == "" && (*correction == "" || *commit == "")) ||
+			(*patchPath != "" && (*correction != "" || *commit != "" || *pushEvidence != "")) {
+			fmt.Fprintln(stderr, "usage: coordctl delivery-update --delivery <path> --expected-sha256 <digest|absent> (--patch <path> | --correction <id> --commit <sha> [--push-evidence <path>])")
 			return 2
+		}
+		if *correction != "" {
+			if err := control.UpdateDeliveryCorrection(*delivery, *correction, *commit, *pushEvidence, *expected); err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
+			fmt.Fprintf(stdout, "updated delivery %s\n", *delivery)
+			return 0
 		}
 		patch, err := os.ReadFile(*patchPath)
 		if err != nil {

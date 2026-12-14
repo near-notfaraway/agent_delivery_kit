@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -57,6 +58,147 @@ func TestDeliveryUpdatePreservesFieldsAndRejectsStaleWrites(t *testing.T) {
 	}
 	if readCoordinationFile(t, delivery) != after {
 		t.Fatal("rejected write changed the delivery")
+	}
+}
+
+func correctionFixture(t *testing.T) (delivery, commit, original string) {
+	t.Helper()
+	dir := t.TempDir()
+	repo, original := gateRepository(t, dir)
+	cmd := exec.Command("git", "-C", repo, "hash-object", "-w", "-t", "commit", "--stdin")
+	cmd.Stdin = strings.NewReader("tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nparent " + original +
+		"\nauthor Fixture <fixture@example.test> 1700000001 +0000\ncommitter Fixture <fixture@example.test> 1700000001 +0000\n\nrepair\n")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("create repair: %v: %s", err, out)
+	}
+	commit = strings.TrimSpace(string(out))
+	delivery = filepath.Join(dir, "delivery.json")
+	writeStatusInput(t, delivery, fmt.Sprintf(`{
+		"status":"verifying","branch":"dev-demo","extension":9007199254740993,
+		"repositories":[{"repo":"api","worktree":%q,"delivery_commit":%q,"extension":9007199254740993}],
+		"corrections":[{"id":"C1","task_id":"api","repo":"api","original_task_commit":%q,"parent_commit":%q,
+			"commit":null,"review":"review.md","validation":"validation.md","approval_id":"A1","extension":9007199254740993}],
+		"approvals":[{"id":"A1","correction_id":"C1","reviewer":"user","at":"today","evidence":"approval.md"}],
+		"pushes":[{"id":"original-push","repo":"api","commit":%q}],
+		"history":[{"reason":"original"}]
+	}`, repo, original, original, original, original))
+	return delivery, commit, original
+}
+
+func runCorrectionUpdate(t *testing.T, delivery, commit string, extra ...string) (int, string) {
+	t.Helper()
+	data, err := os.ReadFile(delivery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"delivery-update", "--delivery", delivery, "--correction", "C1",
+		"--commit", commit, "--expected-sha256", fmt.Sprintf("%x", sha256.Sum256(data))}
+	var out, stderr bytes.Buffer
+	code := run(append(args, extra...), &out, &stderr)
+	return code, stderr.String()
+}
+
+func TestDeliveryUpdateRecordsCorrectionAndPushWithoutReplacingHistory(t *testing.T) {
+	delivery, commit, original := correctionFixture(t)
+	project := filepath.Join(filepath.Dir(delivery), "project.json")
+	writeStatusInput(t, project, `{"version":1,"tasks":[{"result":{"commit":"original"}}]}`)
+	push := filepath.Join(filepath.Dir(delivery), "push.json")
+	writeStatusInput(t, push, fmt.Sprintf(`{"repo":"api","remote":"origin","ref":"refs/heads/dev-demo",
+		"commit":%q,"remote_commit":%q,"purpose":"delivery","result":"pushed","verified_at":"2026-12-11T17:00:00+08:00"}`, commit, commit))
+	for i := 0; i < 2; i++ {
+		if i == 1 {
+			data := strings.Replace(readCoordinationFile(t, push), `"origin"`, `"ori\u0067in"`, 1)
+			data = strings.Replace(data, `"pushed"`, `"already_synced"`, 1)
+			data = strings.Replace(data, `"purpose":"delivery"`, `"purpose":"deployment_validation"`, 1)
+			writeStatusInput(t, push, data)
+		}
+		if code, message := runCorrectionUpdate(t, delivery, commit, "--push-evidence", "push.json"); code != 0 {
+			t.Fatalf("record correction: exit %d: %s", code, message)
+		}
+	}
+	after := readCoordinationFile(t, delivery)
+	var record struct {
+		Repositories []struct {
+			DeliveryCommit string `json:"delivery_commit"`
+		}
+		Corrections []struct {
+			Commit   string
+			Original string `json:"original_task_commit"`
+		}
+		Pushes []json.RawMessage
+	}
+	if err := json.Unmarshal([]byte(after), &record); err != nil {
+		t.Fatal(err)
+	}
+	if record.Repositories[0].DeliveryCommit != commit || record.Corrections[0].Commit != commit ||
+		record.Corrections[0].Original != original || len(record.Pushes) != 2 ||
+		!strings.Contains(string(record.Pushes[0]), "original-push") ||
+		!strings.Contains(string(record.Pushes[1]), `"pushed"`) ||
+		!strings.Contains(string(record.Pushes[1]), `"delivery"`) ||
+		strings.Count(after, "9007199254740993") != 3 ||
+		!strings.Contains(after, `"verifying"`) || !strings.Contains(after, `"original"`) {
+		t.Fatalf("lost current revision, history or unknown fields: %s", after)
+	}
+	if readCoordinationFile(t, project) != `{"version":1,"tasks":[{"result":{"commit":"original"}}]}` {
+		t.Fatal("changed original task result")
+	}
+}
+
+func TestDeliveryUpdateRejectsUnverifiedCorrection(t *testing.T) {
+	for _, change := range []struct{ name, from, to string }{
+		{"missing approval", `"approval_id":"A1"`, `"approval_id":"missing"`},
+		{"empty approval identity", `"approval_id":"A1"`, `"approval_id":""`},
+		{"revoked approval", `"reviewer":"user"`, `"status":"revoked","reviewer":"user"`},
+		{"missing review", `"review":"review.md"`, `"review":null`},
+		{"missing repository", `"repo":"api","original_task_commit"`, `"repo":"unknown","original_task_commit"`},
+		{"cancelled correction", `"id":"C1"`, `"id":"C1","cancelled_at":"today"`},
+		{"stale version", `"status":"verifying"`, `"status":"verifying"`},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			delivery, commit, _ := correctionFixture(t)
+			data := strings.Replace(readCoordinationFile(t, delivery), change.from, change.to, 1)
+			if change.name == "empty approval identity" {
+				data = strings.Replace(data, `"id":"A1"`, `"id":""`, 1)
+			}
+			writeStatusInput(t, delivery, data)
+			var extra []string
+			if change.name == "stale version" {
+				extra = []string{"--expected-sha256", strings.Repeat("0", 64)}
+			}
+			if code, message := runCorrectionUpdate(t, delivery, commit, extra...); code != 1 {
+				t.Fatalf("expected rejection, exit %d: %s", code, message)
+			}
+			if readCoordinationFile(t, delivery) != data {
+				t.Fatal("rejected correction changed the record")
+			}
+		})
+	}
+	t.Run("mismatched remote commit", func(t *testing.T) {
+		delivery, commit, original := correctionFixture(t)
+		before := readCoordinationFile(t, delivery)
+		writeStatusInput(t, filepath.Join(filepath.Dir(delivery), "push.json"), fmt.Sprintf(
+			`{"repo":"api","commit":%q,"remote_commit":%q,"result":"pushed"}`, commit, original))
+		if code, message := runCorrectionUpdate(t, delivery, commit, "--push-evidence", "push.json"); code != 1 {
+			t.Fatalf("expected rejection, exit %d: %s", code, message)
+		}
+		if readCoordinationFile(t, delivery) != before {
+			t.Fatal("push failure partly updated the correction")
+		}
+	})
+}
+
+func TestDeliveryUpdateCorrectionFlagValidation(t *testing.T) {
+	for _, args := range [][]string{
+		{"--correction", "C1"},
+		{"--commit", strings.Repeat("a", 40)},
+		{"--push-evidence", "push.json"},
+		{"--patch", "patch.json", "--correction", "C1", "--commit", strings.Repeat("a", 40)},
+	} {
+		var out, stderr bytes.Buffer
+		if code := run(append([]string{"delivery-update", "--delivery", "delivery.json", "--expected-sha256", "absent"}, args...), &out, &stderr); code != 2 {
+			t.Fatalf("flags %v: exit %d: %s", args, code, &stderr)
+		}
 	}
 }
 

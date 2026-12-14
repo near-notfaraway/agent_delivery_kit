@@ -82,6 +82,50 @@ class ReviewScopeTest(ReviewEvidenceFixture):
         self.assertEqual(code, 1)
         self.assertIn("candidate_mismatch", {item["code"] for item in report["issues"]})
 
+    def test_incremental_review_covers_only_repair_and_keeps_cumulative_evidence(self):
+        self.git("add", "original")
+        self.git("commit", "-qm", "approved")
+        approved = self.git("rev-parse", "HEAD").decode().strip()
+        self.write("removed", "repair\n")
+        self.freeze("repair", "--previous-commit", approved)
+        manifest = json.loads((self.root / "repair/manifest.json").read_text())
+        self.assertEqual(manifest.get("incremental_changed_files"), ["removed"])
+        changes = manifest.get("incremental_changes", [])
+        self.assertTrue(changes)
+        self.review.update(candidate_tree=manifest["candidate_tree"])
+        self.review["excluded_untracked"] = {
+            path: "Existing reference material outside this repair"
+            for path in manifest["omitted_untracked"]
+        }
+        self.review["purposes"][0]["changes"] = [item["id"] for item in changes]
+        for name in ("manifest.json", "cumulative.diff", "incremental.diff"):
+            (self.root / "evidence" / name).write_bytes((self.root / "repair" / name).read_bytes())
+        code, report = self.check("--diff", "incremental")
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["diff"], "incremental")
+        self.assertEqual(report["cumulative_sha256"], manifest["patches"]["cumulative.diff"])
+        self.assertEqual(report["incremental_sha256"], manifest["patches"]["incremental.diff"])
+        self.assertEqual(self.check()[0], 1, "cumulative review must still require all changes")
+        (self.root / "evidence/cumulative.diff").write_text("tampered\n")
+        self.assertEqual(self.check("--diff", "incremental")[0], 1)
+
+    def test_incremental_review_requires_previous_input_and_rejects_tampering(self):
+        self.assertEqual(self.check("--diff", "incremental")[0], 1)
+        self.freeze("repair", "--previous-commit", self.base)
+        manifest = json.loads((self.root / "repair/manifest.json").read_text())
+        self.review["excluded_untracked"] = {
+            path: "Existing reference material outside this repair"
+            for path in manifest["omitted_untracked"]
+        }
+        self.review["purposes"][0]["changes"] = [
+            item["id"] for item in manifest.get("incremental_changes", [])
+        ]
+        for name in ("manifest.json", "cumulative.diff", "incremental.diff"):
+            (self.root / "evidence" / name).write_bytes((self.root / "repair" / name).read_bytes())
+        self.assertEqual(self.check("--diff", "incremental")[0], 0)
+        (self.root / "evidence/incremental.diff").write_text("tampered\n")
+        self.assertEqual(self.check("--diff", "incremental")[0], 1)
+
     def test_non_high_extra_and_unresolved_purpose_are_blocked(self):
         for severity in ("low", "medium"):
             with self.subTest(severity=severity):

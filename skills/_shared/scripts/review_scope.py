@@ -29,19 +29,32 @@ def check_scope(args):
         manifest = json.loads((args.evidence / "manifest.json").read_text())
         review_bytes = args.review.read_bytes()
         review = json.loads(review_bytes)
-        patch = (args.evidence / "cumulative.diff").read_bytes()
+        cumulative = (args.evidence / "cumulative.diff").read_bytes()
         if not isinstance(manifest, dict) or not isinstance(review, dict):
             raise ValueError("manifest and review must be JSON objects")
         base, tree = manifest.get("base_commit"), manifest.get("candidate_tree")
         if not all(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", value)
                    for value in (base, tree)):
             raise ValueError("missing fixed source identities")
-        if digest(patch) != manifest.get("patches", {}).get("cumulative.diff"):
+        if digest(cumulative) != manifest.get("patches", {}).get("cumulative.diff"):
             raise ValueError("cumulative patch digest mismatch")
-        changes = change_inventory(patch, base, tree)
-        if changes != manifest.get("changes"):
+        diff_kind = args.diff
+        patch, inventory_base, inventory_key, files_key = cumulative, base, "changes", "changed_files"
+        if diff_kind == "incremental":
+            previous = manifest.get("previous")
+            if not isinstance(previous, dict) or not isinstance(previous.get("tree"), str) or not re.fullmatch(
+                r"[0-9a-f]{40}|[0-9a-f]{64}", previous["tree"]
+            ):
+                raise ValueError("incremental review requires a fixed previous input")
+            patch = (args.evidence / "incremental.diff").read_bytes()
+            if digest(patch) != manifest.get("patches", {}).get("incremental.diff"):
+                raise ValueError("incremental patch digest mismatch")
+            inventory_base, inventory_key, files_key = previous["tree"], "incremental_changes", "incremental_changed_files"
+            result["incremental_sha256"] = digest(patch)
+        changes = change_inventory(patch, inventory_base, tree)
+        if changes != manifest.get(inventory_key):
             issue("inventory_mismatch", "regenerate evidence; change inventory does not match the patch")
-        if sorted({item["path"] for item in changes}) != sorted(manifest.get("changed_files", [])):
+        if sorted({item["path"] for item in changes}) != sorted(manifest.get(files_key, [])):
             issue("inventory_mismatch", "changed file list does not match the patch")
         if review.get("base_commit") != base or review.get("candidate_tree") != tree:
             issue("candidate_mismatch", "review does not describe this baseline and candidate")
@@ -55,7 +68,8 @@ def check_scope(args):
         purposes = review.get("purposes")
         if not isinstance(purposes, list):
             raise ValueError("review purposes must be an array")
-        result["review_sha256"], result["cumulative_sha256"] = digest(review_bytes), digest(patch)
+        result["review_sha256"], result["cumulative_sha256"] = digest(review_bytes), digest(cumulative)
+        result["diff"] = diff_kind
     except (OSError, ValueError, TypeError, AttributeError, IndexError) as error:
         issue("invalid_evidence", str(error))
         return result
@@ -176,6 +190,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence", required=True, type=Path)
     parser.add_argument("--review", required=True, type=Path)
+    parser.add_argument("--diff", choices=("cumulative", "incremental"), default="cumulative")
     parser.add_argument("--coord", type=Path, help="existing coordctl, required to check an extra's approval")
     parser.add_argument("--delivery", type=Path)
     parser.add_argument("--task")
