@@ -27,7 +27,7 @@ func TestTaskCommandsEnforceDeliveryConditions(t *testing.T) {
 				{"id":"task","repo":%q,"status":%q,"owner":"writer"},
 				{"id":"independent","repo":%q,"status":"pending"}]}`, repo, state, dir)
 			writeStatusInput(t, project, initial)
-			writeStatusInput(t, delivery, `{"schema_version":1,"name":"demo","status":"developing","control":{"project":"project.json"}}`)
+			writeStatusInput(t, delivery, withDesignGate(t, dir, `{"schema_version":1,"name":"demo","status":"developing","control":{"project":"project.json"}}`))
 			writeStatusInput(t, filepath.Join(dir, "decisions.jsonl"), "{\"id\":\"D1\",\"task_id\":\"task\",\"needs_approval\":true}\n")
 			args := []string{operation, "--project", project, "--task", "task"}
 			switch operation {
@@ -57,8 +57,8 @@ func TestTaskCommandsEnforceDeliveryConditions(t *testing.T) {
 					t.Fatalf("independent task blocked: %s", &stderr)
 				}
 			}
-			writeStatusInput(t, delivery, `{"schema_version":1,"name":"demo","status":"developing","control":{"project":"project.json"},
-				"approvals":[{"id":"A1","decision_id":"D1","reviewer":"user","at":"today","evidence":"review.md"}]}`)
+			writeStatusInput(t, delivery, withDesignGate(t, dir, `{"schema_version":1,"name":"demo","status":"developing","control":{"project":"project.json"},
+				"approvals":[{"id":"A1","decision_id":"D1","reviewer":"user","at":"today","evidence":"review.md"}]}`))
 			stderr.Reset()
 			if code := run(args, &out, &stderr); code != 0 {
 				t.Fatalf("approved operation exit = %d: %s", code, &stderr)
@@ -87,7 +87,7 @@ func TestClaimChecksCurrentUpstreamRevision(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writeStatusInput(t, project, initial)
-			writeStatusInput(t, delivery, `{"name":"demo","status":"developing","control":{"project":"project.json"}`+tc.extra+`}`)
+			writeStatusInput(t, delivery, withDesignGate(t, dir, `{"name":"demo","status":"developing","control":{"project":"project.json"}`+tc.extra+`}`))
 			log := ""
 			if tc.name == "upstream decision" {
 				log = "{\"id\":\"D1\",\"task_id\":\"upstream\",\"needs_approval\":true}\n"
@@ -117,7 +117,7 @@ func TestCompleteRejectsInvalidCommit(t *testing.T) {
 	delivery := filepath.Join(dir, "delivery.json")
 	initial := fmt.Sprintf(`{"version":1,"name":"demo","tasks":[{"id":"task","repo":%q,"status":"claimed","owner":"writer"},
 		{"id":"downstream","repo":%q,"status":"pending","depends_on":["task"]}]}`, repo, dir)
-	writeStatusInput(t, delivery, `{"name":"demo","status":"developing","control":{"project":"project.json"}}`)
+	writeStatusInput(t, delivery, withDesignGate(t, dir, `{"name":"demo","status":"developing","control":{"project":"project.json"}}`))
 	for _, revision := range []string{"abc123", strings.Repeat("1", 40), commit} {
 		writeStatusInput(t, project, initial)
 		var out, stderr bytes.Buffer
@@ -211,8 +211,6 @@ func writeGateDelivery(t *testing.T, project string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(delivery, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeStatusInput(t, delivery, withDesignGate(t, filepath.Dir(project), string(data)))
 	return delivery
 }

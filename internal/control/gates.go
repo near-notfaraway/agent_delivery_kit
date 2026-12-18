@@ -12,7 +12,7 @@ func (s *Store) withTaskRecords(deliveryPath string, action func(*Store, deliver
 	if deliveryPath == "" {
 		return fmt.Errorf("delivery path is required")
 	}
-	deliveryPath, err := filepath.EvalSymlinks(deliveryPath)
+	deliveryPath, err := canonicalDeliveryPath(deliveryPath)
 	if err != nil {
 		return err
 	}
@@ -41,6 +41,7 @@ func (s *Store) withTaskRecords(deliveryPath string, action func(*Store, deliver
 		if record.Status == "" || (record.Version != 0 && record.Version != 1) {
 			return fmt.Errorf("delivery %s has missing status or unsupported schema version", deliveryPath)
 		}
+		record.deliveryPath = deliveryPath
 		return withLock(filepath.Join(filepath.Dir(projectPath), "decisions.jsonl"), func() error {
 			return withLock(projectPath, func() error {
 				return action(store, record)
@@ -62,7 +63,7 @@ func (r deliveryRecord) pendingDecisions(decisions []Decision) []Decision {
 	return pending
 }
 
-// checkTaskDecisions rejects only pending decisions affecting this task or its prerequisites.
+// checkTaskDecisions checks current design, blockers and decisions before task writes.
 func (s *Store) checkTaskDecisions(task Task, project *Project, record deliveryRecord) error {
 	if record.Name != "" && record.Name != project.Name {
 		return fmt.Errorf("delivery %q does not match project %q", record.Name, project.Name)
@@ -75,6 +76,16 @@ func (s *Store) checkTaskDecisions(task Task, project *Project, record deliveryR
 		if decision.TaskID == task.ID || slices.Contains(task.DependsOn, decision.TaskID) {
 			return fmt.Errorf("task %q: decision_pending: verify approval of decision %q", task.ID, decision.ID)
 		}
+	}
+	_, issues := record.designReadinessForTask(record.deliveryPath, task.ID)
+	if err := designReadinessError(issues); err != nil {
+		return err
+	}
+	if record.Status != "control_ready" && record.Status != "developing" {
+		return fmt.Errorf("delivery_stage: delivery is in stage %s", record.Status)
+	}
+	if issues := record.taskBlockerIssues(task.ID); len(issues) != 0 {
+		return fmt.Errorf("%s: %s", issues[0].Code, issues[0].Message)
 	}
 	return nil
 }

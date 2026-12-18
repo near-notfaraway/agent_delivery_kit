@@ -214,6 +214,7 @@ func UpdateDelivery(path string, patch []byte, expectedSHA256 string) error {
 		if err == nil && fmt.Sprintf("%x", sha256.Sum256(data)) != expectedSHA256 {
 			return fmt.Errorf("delivery %s changed; reread and merge before updating", path)
 		}
+		before := data
 		record := make(map[string]json.RawMessage)
 		if err == nil {
 			if err := json.Unmarshal(data, &record); err != nil || record == nil {
@@ -221,6 +222,9 @@ func UpdateDelivery(path string, patch []byte, expectedSHA256 string) error {
 			}
 		}
 		if err := mergeDeliveryFields(record, changes); err != nil {
+			return err
+		}
+		if err := validateDesignUpdate(path, before, record, changes); err != nil {
 			return err
 		}
 		data, err = json.MarshalIndent(record, "", "  ")
@@ -233,6 +237,10 @@ func UpdateDelivery(path string, patch []byte, expectedSHA256 string) error {
 
 // canonicalDeliveryPath makes directory and file aliases use the same target and lock.
 func canonicalDeliveryPath(path string) (string, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
 	resolved, err := filepath.EvalSymlinks(path)
 	if err == nil {
 		return resolved, nil

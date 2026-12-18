@@ -336,9 +336,10 @@ func TestConcurrentClaimAllowsOnlyOneOwner(t *testing.T) {
 func taskDelivery(t *testing.T, project string) string {
 	t.Helper()
 	path := filepath.Join(filepath.Dir(project), "delivery.json")
-	data, err := json.Marshal(map[string]any{
-		"name": "demo", "status": "developing", "control": map[string]string{"project": project},
-	})
+	record := designFixture(t, filepath.Dir(project))
+	record["status"] = "developing"
+	record["control"] = map[string]string{"project": project}
+	data, err := json.Marshal(record)
 	if err != nil {
 		t.Fatal(err)
 	}

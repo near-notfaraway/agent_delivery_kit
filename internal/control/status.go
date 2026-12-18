@@ -12,17 +12,19 @@ import (
 
 // DeliveryStatus is a read-only view of the recorded delivery and task graph.
 type DeliveryStatus struct {
-	Name             string           `json:"name"`                   // Delivery identity.
-	Stage            string           `json:"stage"`                  // Recorded delivery phase.
-	ResumeStage      string           `json:"resume_stage,omitempty"` // Recorded phase to resume.
-	Project          string           `json:"project,omitempty"`      // Task graph path, when present or configured.
-	Ready            []string         `json:"ready"`                  // Pending tasks with no detected blockers.
-	Tasks            []taskStatus     `json:"tasks"`                  // Task states and scheduling reasons.
-	Blockers         []blockerRecord  `json:"blockers"`               // Unresolved recorded blockers.
-	PendingDocuments []documentStatus `json:"pending_documents"`      // Documents waiting for review or confirmation.
-	PendingDecisions []Decision       `json:"pending_decisions"`      // Decisions without a usable approval record.
-	GraphIssues      []statusIssue    `json:"graph_issues"`           // Issues that make the graph unsafe to schedule.
-	Revisions        []revisionStatus `json:"revisions"`              // Historical and current revisions by completed task.
+	Name               string           `json:"name"`                           // Delivery identity.
+	Stage              string           `json:"stage"`                          // Recorded delivery phase.
+	ResumeStage        string           `json:"resume_stage,omitempty"`         // Recorded phase to resume.
+	Project            string           `json:"project,omitempty"`              // Task graph path, when present or configured.
+	Ready              []string         `json:"ready"`                          // Pending tasks with no detected blockers.
+	Tasks              []taskStatus     `json:"tasks"`                          // Task states and scheduling reasons.
+	Blockers           []blockerRecord  `json:"blockers"`                       // Unresolved recorded blockers.
+	PendingDocuments   []documentStatus `json:"pending_documents"`              // Documents waiting for review or confirmation.
+	PendingDecisions   []Decision       `json:"pending_decisions"`              // Decisions without a usable approval record.
+	GraphIssues        []statusIssue    `json:"graph_issues"`                   // Issues that make the graph unsafe to schedule.
+	Revisions          []revisionStatus `json:"revisions"`                      // Historical and current revisions by completed task.
+	DesignChecksSHA256 string           `json:"design_checks_sha256,omitempty"` // Digest to bind independent feasibility review.
+	DesignCheckIssues  []statusIssue    `json:"design_check_issues"`            // Missing or stale feasibility evidence.
 }
 
 // deliveryRecord holds the subset of delivery.json used by status.
@@ -37,6 +39,8 @@ type deliveryRecord struct {
 	Approvals    []approvalRecord          `json:"approvals"`      // Evidence references for recorded approvals.
 	Repositories []repositoryRecord        `json:"repositories"`   // Worktree and delivery commit records.
 	Corrections  []correctionRecord        `json:"corrections"`    // Repairs that can change a delivered revision.
+	DesignChecks json.RawMessage           `json:"design_checks"`  // Version-bound feasibility checklist.
+	deliveryPath string                    // Canonical path while holding task locks.
 }
 
 // controlLocation locates task control files.
@@ -57,6 +61,7 @@ type documentStatus struct {
 // blockerRecord identifies the work covered by a recorded blocker.
 type blockerRecord struct {
 	ID              string   `json:"id"`                          // Blocker identity.
+	Stage           string   `json:"stage,omitempty"`             // Design prerequisite when set to design.
 	Reason          string   `json:"reason"`                      // Recorded explanation.
 	TaskIDs         []string `json:"task_ids,omitempty"`          // Tasks in scope, if specified.
 	ResolvedTaskIDs []string `json:"resolved_task_ids,omitempty"` // Tasks already cleared within the blocker.
@@ -66,15 +71,18 @@ type blockerRecord struct {
 
 // approvalRecord identifies the evidence and scope of a recorded approval.
 type approvalRecord struct {
-	ID           string          `json:"id"`            // Stable approval reference.
-	DecisionID   string          `json:"decision_id"`   // Decision covered by the approval.
-	CorrectionID string          `json:"correction_id"` // Correction covered by the approval.
-	Reviewer     string          `json:"reviewer"`      // Recorded reviewer.
-	At           string          `json:"at"`            // Evidence timestamp.
-	Evidence     json.RawMessage `json:"evidence"`      // Legacy records use strings or lists.
-	Status       string          `json:"status"`        // Recorded validity state.
-	SupersededAt string          `json:"superseded_at"` // Time approval stopped applying.
-	SupersededBy string          `json:"superseded_by"` // Replacement approval.
+	ID             string          `json:"id"`               // Stable approval reference.
+	Stage          string          `json:"stage"`            // Approval stage.
+	Version        string          `json:"version"`          // Approved document version.
+	DesignCheckIDs []string        `json:"design_check_ids"` // Explicitly deferred feasibility checks.
+	DecisionID     string          `json:"decision_id"`      // Decision covered by the approval.
+	CorrectionID   string          `json:"correction_id"`    // Correction covered by the approval.
+	Reviewer       string          `json:"reviewer"`         // Recorded reviewer.
+	At             string          `json:"at"`               // Evidence timestamp.
+	Evidence       json.RawMessage `json:"evidence"`         // Legacy records use strings or lists.
+	Status         string          `json:"status"`           // Recorded validity state.
+	SupersededAt   string          `json:"superseded_at"`    // Time approval stopped applying.
+	SupersededBy   string          `json:"superseded_by"`    // Replacement approval.
 }
 
 // usable checks whether the record can be referenced, without authenticating it.
@@ -102,6 +110,11 @@ type statusIssue struct {
 
 // ReadDeliveryStatus reads existing records and verifies local facts without writing.
 func ReadDeliveryStatus(deliveryPath, projectPath string) (DeliveryStatus, error) {
+	var err error
+	deliveryPath, err = canonicalDeliveryPath(deliveryPath)
+	if err != nil {
+		return DeliveryStatus{}, err
+	}
 	var record deliveryRecord
 	if err := readJSONFile(deliveryPath, &record); err != nil {
 		return DeliveryStatus{}, err
@@ -109,12 +122,14 @@ func ReadDeliveryStatus(deliveryPath, projectPath string) (DeliveryStatus, error
 	if record.Status == "" || (record.Version != 0 && record.Version != 1) {
 		return DeliveryStatus{}, fmt.Errorf("%s: missing delivery status or unsupported schema version %d", deliveryPath, record.Version)
 	}
+	record.deliveryPath = deliveryPath
 	status := DeliveryStatus{
 		Name: record.Name, Stage: record.Status, ResumeStage: record.ResumeStatus,
 		Ready: []string{}, Tasks: []taskStatus{}, Blockers: []blockerRecord{},
 		PendingDocuments: []documentStatus{}, PendingDecisions: []Decision{},
 		GraphIssues: []statusIssue{}, Revisions: []revisionStatus{},
 	}
+	status.DesignChecksSHA256, status.DesignCheckIssues = record.designReadiness(deliveryPath)
 	for _, kind := range []string{"requirement", "design"} {
 		doc := record.Documents[kind]
 		if slices.Contains([]string{"clarifying", "pending", "awaiting_review", "awaiting_confirmation"}, doc.ReviewStatus) {
@@ -266,7 +281,7 @@ func (s *DeliveryStatus) readTasks(store *Store, project *Project, record delive
 	for _, task := range project.Tasks {
 		view := taskStatus{ID: task.ID, State: task.Status, Owner: task.Owner, Worktree: task.Repo, DependsOn: task.DependsOn}
 		if task.Status == "pending" || task.Status == "claimed" {
-			view.BlockedBy = s.taskIssues(store, task, project.Tasks, states, revisions)
+			view.BlockedBy = s.taskIssues(store, task, project.Tasks, states, revisions, record)
 		}
 		if task.Status == "pending" && len(view.BlockedBy) == 0 {
 			s.Ready = append(s.Ready, task.ID)
@@ -276,8 +291,8 @@ func (s *DeliveryStatus) readTasks(store *Store, project *Project, record delive
 }
 
 // taskIssues explains why an individual task cannot be dispatched or resumed.
-func (s *DeliveryStatus) taskIssues(store *Store, task Task, tasks []Task, states map[string]string, revisions map[string]revisionStatus) []statusIssue {
-	var issues []statusIssue
+func (s *DeliveryStatus) taskIssues(store *Store, task Task, tasks []Task, states map[string]string, revisions map[string]revisionStatus, record deliveryRecord) []statusIssue {
+	_, issues := record.designReadinessForTask(record.deliveryPath, task.ID)
 	if s.Stage != "control_ready" && s.Stage != "developing" {
 		issues = append(issues, statusIssue{"delivery_stage", "delivery is in stage " + s.Stage})
 	}
@@ -302,11 +317,7 @@ func (s *DeliveryStatus) taskIssues(store *Store, task Task, tasks []Task, state
 			issues = append(issues, statusIssue{"dependency_incomplete", "wait for task " + id})
 		}
 	}
-	for _, blocker := range s.Blockers {
-		if slices.Contains(blocker.TaskIDs, task.ID) && !slices.Contains(blocker.ResolvedTaskIDs, task.ID) {
-			issues = append(issues, statusIssue{"recorded_blocker", blocker.ID + ": " + blocker.Reason})
-		}
-	}
+	issues = append(issues, record.taskBlockerIssues(task.ID)...)
 	for _, decision := range s.PendingDecisions {
 		if decision.TaskID == task.ID || slices.Contains(task.DependsOn, decision.TaskID) {
 			issues = append(issues, statusIssue{"decision_pending", "verify approval of decision " + decision.ID})

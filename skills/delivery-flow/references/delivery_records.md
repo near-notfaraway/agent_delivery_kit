@@ -13,8 +13,8 @@
 | `awaiting_requirement_review` | 可审阅需求稿已完成，等待用户澄清或确认具体版本 |
 | `requirement_confirmed` | 需求关键问题已解决，存在对应版本的真实确认 |
 | `designing` | 基于确认需求执行技术设计 Skill |
-| `awaiting_design_review` | 技术评审稿已完成，等待用户 Review |
-| `design_confirmed` | 技术评审问题已解决，方案版本得到真实确认 |
+| `awaiting_design_review` | 技术方案已完全就绪，等待用户 Review |
+| `design_confirmed` | 技术评审问题已解决，当前方案版本得到真实确认 |
 | `preparing_repos` | 开始核对开发基线并准备各仓库 worktree |
 | `repos_ready` | 所有改动仓库的来源、路径、分支、基线及写入占用核验通过；执行环境缺口已单独记录 |
 | `preparing_control` | 核对最新确认文档，开始生成执行说明及 version 1 任务图 |
@@ -82,6 +82,7 @@
 - `approvals[]`：稳定 `id`、`stage`、`version`、`reviewer`、`at`、`evidence`，决策确认另含 `decision_id`。任务 Review/提交确认另注明 `task_ids`，修复确认含 `correction_id`，在证据中记录审阅的 commit 或工作树摘要；批准一项任务不扩展到其他任务。旧记录无 ID 时兼容恢复，不重复追加同一批准。
 - `authorization` 的非空项：`scope`、`at`、`evidence`；只记录明确授权的动作和范围。
 - `blockers[]`：`id`、`reason`、`task_ids`、`unblock_condition`、`resolved_at`。
+- `design_checks` 及方案前置阻塞的 `stage`、延期批准的 `design_check_ids`：消费技术设计阶段的[核查输出结构](../../technical-design/references/feasibility_review.md#2-记录结构与一致性)正文及[显式延期依据](../../technical-design/references/feasibility_review.md#4-显式延期与放行)，协调者登记当前版本清单和独立复核，供 CLI 门禁核验；等价编辑时按[等价文档维护](../../technical-design/references/feasibility_review.md#等价文档维护)消费 `document_review` 及报告。
 - `agents[]`：`session_id`、`owner`、`task_ids`、`repo`；没有真实会话时不填造假的 ID。
 - `repositories[]`：保存逐仓来源、准备结果和当前交付修订；`delivery_commit`、证据指针及 `corrections[]` 的字段与恢复规则统一见 [恢复约定](recovery_and_corrections.md)。
 - `integration_validation`：提交后集成验收的选择与记录索引，字段见下文；不新增 CLI 状态，也不重建已有验收记录。
@@ -93,7 +94,7 @@
 
 上述收尾字段按[交付收尾](delivery_closeout.md)在事实形成时补充，不要求旧记录迁移或增加新的状态清单。完成确认及批准沿用实际来源；历史 `claimed`、失败和未运行结果保留其原含义。删除执行二进制、工作区或固定产物后，移除其当前使用指针，将必要历史位置保存在归档或清理说明中，保留有效报告、提交和证据入口。
 
-协调者核验批准和阶段条件，通过 [`coordctl delivery-update`](../../../docs/cli.md#delivery-update统一写入整体记录)创建、更新或归档整体记录；辅助脚本也使用同一写入入口。优先复用需求独立 CLI；读取快照、编写补丁、处理冲突、旧 CLI 和旧锁均按该命令说明执行。交接前确认旧协调者及脚本已停止写入；锁文件存在或为空都不能证明持锁状态。脚本记录或恢复批准、修复等事件时，按[写入与去重](recovery_and_corrections.md#4-写入与去重)核对稳定身份。
+协调者核验批准和阶段条件，通过 [`coordctl delivery-update`](../../../docs/cli.md#delivery-update统一写入整体记录)创建、更新或归档整体记录；辅助脚本也使用同一写入入口。优先复用需求独立 CLI；读取快照、编写补丁、处理冲突、旧 CLI 和旧锁均按该命令的通用说明执行。涉及方案核查的记录或阶段写入时，再查[方案可行性门禁](../../../docs/cli.md#方案可行性门禁)判断写入条件及失效恢复。交接前确认旧协调者及脚本已停止写入；锁文件存在或为空都不能证明持锁状态。脚本记录或恢复批准、修复等事件时，按[写入与去重](recovery_and_corrections.md#4-写入与去重)核对稳定身份。
 
 ### 提交后的集成验收记录
 

@@ -52,6 +52,20 @@ CLI 解析实际目标路径，使目录和文件的符号链接别名共用目�
 
 创建记录时，以填好的交付模板作为补丁，传 `--expected-sha256 absent`。目标已存在时拒绝覆盖；父目录须先存在。损坏的 JSON、非对象补丁或记录、无效摘要和读写失败都返回 `1`，不覆盖原记录。命令不核验批准真实性、不自动推断阶段或追加历史。
 
+#### 方案可行性门禁
+
+门禁核验技术设计阶段的[核查与复核输出结构](../skills/technical-design/references/feasibility_review.md#2-记录结构与一致性)父节正文；输入含 `document_review` 时，还核验其中[等价文档维护](../skills/technical-design/references/feasibility_review.md#等价文档维护)的输出。延期项使用[显式延期与放行](../skills/technical-design/references/feasibility_review.md#4-显式延期与放行)提供的当前版本批准依据。
+
+创建处于 `awaiting_design_review / design_confirmed / preparing_repos / repos_ready / preparing_control / control_ready / developing / awaiting_code_review / releasing / verifying / completed`，或 `blocked` 中以这些阶段为恢复目标的记录时执行完整门禁；进入上述阶段、新登记当前方案确认，以及在这些状态或方案 `awaiting_review / awaiting_confirmation / confirmed` 状态下修改方案字段或核查清单，也会检查。失败退出 `1` 且记录不变。
+
+新阻塞登记、批准撤销及进入 `blocked` 可先保存事实；同阶段事实维护不视为推进，不要求整体退回设计。恢复执行或在同次更新中推进阶段、登记新方案确认仍执行完整门禁；受保护状态中的方案字段或核查清单修改仍按上段检查。
+
+`status.design_check_issues` 保留完整诊断。任务查询及 `claim / complete / skip` 的实际写入按已知方案前置的 `task_ids` 限定关联核查项的影响范围，`resolved_task_ids` 表示已解除的任务；新前置尚未补入清单或延期批准被撤销时，只阻止受影响任务。未限定任务的前置、未关联已知前置的核查项，以及方案版本、文件、清单结构或独立复核失效，均按整体缺口处理。完整阶段门禁检查全部前置，不用任务范围豁免整体推进。
+
+有效延期的方案前置可保留未解除事实，查询和写入均不将其当作普通任务阻塞；延期不解除其他阶段的阻塞。三个任务写入入口还核对当前证据及其他关联阻塞，且只允许 `control_ready / developing` 阶段。精确重放已完成结果保持原有只读语义。
+
+旧记录的查询和不涉及受保护方案字段、核查清单的事实维护仍可执行，也可显式退回 `designing` 和方案修订状态；推进及任务写入没有旧记录豁免。CLI 校验记录和本地文件的一致性，不认证 reviewer；证据真实性、遗漏、编辑等价性和用户延期原话由协调者及独立复核者核验。直接改文件或使用旧二进制仍能绕过门禁，执行者须使用已更新的统一入口。
+
 控制目录尚未生成、旧二进制缺少此命令或归档已移除二进制时，在 `KIT_DIR` 运行 `go run ./cmd/coordctl delivery-update` 并传相同参数，不重建控制目录或覆盖活跃二进制。快照和补丁放在临时目录，用后清理。接入旧写入方式前先停止旧协调者和脚本；确认无人打开或使用后才删除 `.delivery.lock` 等旧锁，CLI 不自动删除它们。所有写入者必须切换到该命令，直接写文件仍能绕过文件锁。
 
 #### 记录修复提交与推送
@@ -89,6 +103,7 @@ coordctl status --delivery /path/to/delivery.json --project /path/to/legacy/proj
 | `stage`、`resume_stage` | 整体阶段和已记录的恢复阶段 |
 | `blockers`、`pending_documents`、`pending_decisions` | 未解除的阻塞、待评审/确认的文档，以及缺少可用批准记录的决策 |
 | `graph_issues` | 任务图缺失、v1 格式不符、身份不匹配、重复 ID、悬空或循环依赖、非绝对 worktree 路径等问题。有问题时不给出可认领任务 |
+| `design_checks_sha256`、`design_check_issues` | 当前清单的规范化摘要及完整可行性诊断；无任务图也输出。任务按实际影响范围判断 `ready`，局部缺口不阻止独立任务 |
 | `tasks`、`ready` | 当前任务、owner、前置依赖和阻塞原因；仅在允许调度的阶段列出无已知阻塞的 `pending` 任务 |
 | `revisions` | 按已完成任务列出 `original_commit`（首次完成）、`delivery_commit`（当前记录）、`consume_commit`（本地核验后可选用的提交）、来源和 `next_action` |
 
@@ -96,7 +111,7 @@ coordctl status --delivery /path/to/delivery.json --project /path/to/legacy/proj
 
 已批准的 rebase 可按[恢复与返工](../skills/delivery-flow/references/recovery_and_corrections.md)登记两组基线和等价标记。CLI 实际比较完整补丁，并核对批准与证据；等价重写可消费，缺记录或差异不一致时继续阻止依赖消费。
 
-`status` 不创建锁、不修改文件、不从远端获取对象。成功读取并返回诊断时退出码为 `0`，因此自动化应检查 `graph_issues`、`blocked_by` 和 `next_action`；无法读取或解析记录时退出码为 `1`。这是查询时的视图，不能替代实际 `claim`、批准真实性核验或下游依赖解析验证。
+`status` 不创建锁、不修改文件、不从远端获取对象。成功读取并返回诊断时退出码为 `0`，因此自动化应检查 `design_check_issues`、`graph_issues`、`blocked_by` 和 `next_action`；无法读取或解析记录时退出码为 `1`。这是查询时的视图，不能替代实际 `claim`、批准真实性核验或下游依赖解析验证。
 
 ### summary：查看状态
 

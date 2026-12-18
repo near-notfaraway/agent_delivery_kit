@@ -101,6 +101,7 @@ func TestStatusResumesWithCurrentApprovedRevision(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			tc.input = withDesignGate(t, dir, tc.input)
 			writeStatusInput(t, deliveryPath, tc.input)
 			status := readStatusOutput(t, "--delivery", deliveryPath)
 			if status.Stage != "developing" || !slices.Equal(status.Ready, tc.ready) || len(status.Blockers) != 1 || (len(status.PendingDecisions) > 0) != tc.pending {

@@ -11,7 +11,8 @@
 | 整体状态与阶段交付 | 根目录 `delivery.json`、最终 `delivery-report.md` | mainAgent 维护整体状态、当前交付指针和真实批准；任务状态/结果及决策仍由 CLI 管理，不额外维护第二份实时状态清单 |
 | 执行控制 | `control/` 的 execution.md、project.json、decisions.jsonl、bin/coordctl 及实际锁文件 | execution.md 引用最新有效确认正文，维护指令、边界、固定输入和证据入口；不复制正文、阶段流水账或另记批准事实，持久记录和活跃二进制不是临时资源 |
 | 正式业务工作区 | `repos/<仓库别名>/` | 保留真实基线和修改；Git 元数据及支撑该 worktree 的镜像按仓库准备规则管理 |
-| 按需来源与对接材料 | `sources/index.md`、必要原文/导出/附件及已约定的对接文档位置 | 来源按第 6 节收录与追溯；对接及复盘只在实际需要时保存，不作为所有需求的标配 |
+| 需求与方案辅助材料 | `assets/` 下的必要对接文档、附图、图形源文件及其他长期辅助材料 | 按独立用途创建，正文以相对路径引用；用户或已有交付明确约定其他位置时沿用该位置 |
+| 按需来源材料 | `sources/index.md` 及必要原文/导出/附件 | 按第 6 节收录与追溯，不作为所有需求的标配 |
 | 当前证据入口 | `reviews/<scope>.md`、`validation/<scope>.md`；准备和最终集成分别为 `validation/preparation.md`、`validation/integration.md` | scope 对应任务、独立修复或验证范围；评审入口和验证入口按需并存，同一 scope 每类最多一个当前入口 |
 | 必要历史证据 | `validation/attempts/<scope>/<attempt>/` | 有必要保留的证据时创建，按第 2 节筛选 |
 | 固定可消费产物 | `validation/artifacts/<产物名称>/<固定版本>/` | 下游仍使用或需要复核时保留，按第 3 节记录获取证据 |
