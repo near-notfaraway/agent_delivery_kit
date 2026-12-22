@@ -16,7 +16,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: coordctl <claim|complete|context|decide|delivery-update|skip|status|summary> [flags]")
+		fmt.Fprintln(stderr, "usage: coordctl <claim|complete|context|decide|delivery-update|skip|status|summary|task-add> [flags]")
 		return 2
 	}
 
@@ -57,6 +57,32 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		fmt.Fprintf(stdout, "updated delivery %s\n", *delivery)
+		return 0
+
+	case "task-add":
+		flags := flag.NewFlagSet("task-add", flag.ContinueOnError)
+		flags.SetOutput(stderr)
+		project := flags.String("project", "", "path to project JSON")
+		delivery := flags.String("delivery", "", "path to the registered delivery JSON")
+		taskFile := flags.String("task-file", "", "path to one pending task JSON object")
+		if err := flags.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if *project == "" || *delivery == "" || *taskFile == "" || flags.NArg() != 0 {
+			fmt.Fprintln(stderr, "project, delivery, and task-file are required")
+			return 2
+		}
+		data, err := os.ReadFile(*taskFile)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		id, err := control.NewStore(*project).AddTask(*delivery, data)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "added pending task %s\n", id)
 		return 0
 
 	case "claim":

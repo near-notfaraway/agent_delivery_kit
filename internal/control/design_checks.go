@@ -300,8 +300,48 @@ func validateDesignUpdate(path string, before []byte, fields, changes map[string
 	if !creatingProtected && !advancing && !newConfirmation && !(designChanged && next.protectedDesign()) {
 		return nil
 	}
+	if advancing && previous.Status != "" && next.Status == "completed" && next.ResumeStatus == "" &&
+		!designChanged && !newConfirmation && userConfirmedCloseout(path, data) {
+		return nil
+	}
 	_, issues := next.designReadiness(path)
 	return designReadinessError(issues)
+}
+
+// User confirmation can close an existing delivery without certifying its design checks.
+func userConfirmedCloseout(path string, data []byte) bool {
+	var record struct {
+		Report      string `json:"report"`
+		CompletedAt string `json:"completed_at"`
+		Control     struct {
+			State string `json:"state"`
+		} `json:"control"`
+		Completion struct {
+			Basis    string `json:"basis"`
+			Evidence string `json:"evidence"`
+			Scope    string `json:"scope"`
+		} `json:"completion"`
+	}
+	if json.Unmarshal(data, &record) != nil || record.Control.State != "archived" ||
+		record.Completion.Basis != "user_confirmed_requirement_complete" ||
+		strings.TrimSpace(record.Completion.Evidence) == "" || strings.TrimSpace(record.Completion.Scope) == "" ||
+		strings.TrimSpace(record.Report) == "" {
+		return false
+	}
+	if _, err := time.Parse(time.RFC3339, record.CompletedAt); err != nil {
+		return false
+	}
+	dir := filepath.Dir(path)
+	report, err := filepath.EvalSymlinks(relativeTo(dir, record.Report))
+	if err != nil {
+		return false
+	}
+	relative, err := filepath.Rel(dir, report)
+	if err != nil || !filepath.IsLocal(relative) {
+		return false
+	}
+	info, err := os.Stat(report)
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0
 }
 
 func designReadinessError(issues []statusIssue) error {

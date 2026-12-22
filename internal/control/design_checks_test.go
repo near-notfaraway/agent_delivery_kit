@@ -99,6 +99,81 @@ func TestDesignGateRejectsMissingChecksBeforeAdvancement(t *testing.T) {
 	})
 }
 
+func TestUserConfirmedCloseout(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		edit  func(map[string]any)
+		allow bool
+	}{
+		{"archive existing delivery", func(map[string]any) {}, true},
+		{"ordinary completion", func(p map[string]any) { delete(p, "completion") }, false},
+		{"missing confirmation evidence", func(p map[string]any) {
+			p["completion"].(map[string]any)["evidence"] = " "
+		}, false},
+		{"missing confirmation scope", func(p map[string]any) {
+			delete(p["completion"].(map[string]any), "scope")
+		}, false},
+		{"not archived", func(p map[string]any) { delete(p, "control") }, false},
+		{"missing report", func(p map[string]any) { p["report"] = "missing.md" }, false},
+		{"missing completion time", func(p map[string]any) { delete(p, "completed_at") }, false},
+		{"attempt to advance to development", func(p map[string]any) { p["status"] = "developing" }, false},
+		{"combined design approval", func(p map[string]any) {
+			p["documents"] = map[string]any{"design": map[string]any{"version": "v1", "confirmed_version": "v1"}}
+		}, false},
+		{"combined design checklist change", func(p map[string]any) {
+			p["design_checks"] = map[string]any{}
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "delivery.json")
+			before := writeDesignFixture(t, path, map[string]any{
+				"status": "blocked", "resume_status": "verifying",
+				"blockers": []any{map[string]any{"id": "contract", "stage": "design", "reason": "No environment evidence"}},
+			})
+			writeDesignFixture(t, filepath.Join(dir, "delivery-report.md"), "Confirmed by user; original checks pending.")
+			patch := map[string]any{
+				"status": "completed", "resume_status": nil, "completed_at": "2026-12-18T17:00:00+08:00",
+				"report": "delivery-report.md", "control": map[string]any{"state": "archived"},
+				"completion": map[string]any{
+					"basis": "user_confirmed_requirement_complete", "evidence": "User confirmed the handoff and closeout.",
+					"scope": "Stop local work; integration evidence remains outstanding.",
+				},
+			}
+			tc.edit(patch)
+			data, err := json.Marshal(patch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := UpdateDelivery(filepath.Join(dir, "new.json"), data, "absent"); err == nil {
+				t.Fatal("closeout cannot initialize a delivery")
+			}
+			err = UpdateDelivery(path, data, fixtureHash(before))
+			after, readErr := os.ReadFile(path)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if !tc.allow {
+				if err == nil || !bytes.Equal(before, after) {
+					t.Fatalf("update bypassed the gate or changed the record: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var record deliveryRecord
+			if err := json.Unmarshal(after, &record); err != nil {
+				t.Fatal(err)
+			}
+			if record.Status != "completed" || record.ResumeStatus != "" || len(record.DesignChecks) != 0 ||
+				len(record.Blockers) != 1 || record.Blockers[0].ID != "contract" || record.Blockers[0].ResolvedAt != "" {
+				t.Fatalf("closeout altered the historical gate evidence: %s", after)
+			}
+		})
+	}
+}
+
 func TestDesignGateEvidenceAndIndependentReview(t *testing.T) {
 	for _, tc := range []struct {
 		name string

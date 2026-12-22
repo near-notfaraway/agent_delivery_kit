@@ -58,7 +58,9 @@ CLI 解析实际目标路径，使目录和文件的符号链接别名共用目�
 
 创建处于 `awaiting_design_review / design_confirmed / preparing_repos / repos_ready / preparing_control / control_ready / developing / awaiting_code_review / releasing / verifying / completed`，或 `blocked` 中以这些阶段为恢复目标的记录时执行完整门禁；进入上述阶段、新登记当前方案确认，以及在这些状态或方案 `awaiting_review / awaiting_confirmation / confirmed` 状态下修改方案字段或核查清单，也会检查。失败退出 `1` 且记录不变。
 
-新阻塞登记、批准撤销及进入 `blocked` 可先保存事实；同阶段事实维护不视为推进，不要求整体退回设计。恢复执行或在同次更新中推进阶段、登记新方案确认仍执行完整门禁；受保护状态中的方案字段或核查清单修改仍按上段检查。
+已有需求按[用户确认结项](../skills/delivery-flow/references/delivery_closeout.md#5-同步报告状态与引用)归档时，迁移到 `completed` 不要求补做方案核查。合并后的记录须清除 `resume_status`、设置有效的 `completed_at` 和 `control.state: archived`，在 `completion` 中填写 `basis: user_confirmed_requirement_complete`、非空的 `evidence` 和 `scope`，并以 `report` 指向需求目录内已落盘的非空报告。该路径不用于初始化、其他阶段推进或同时更新方案与核查清单；`status` 仍可读出历史核查缺口。确认真实性由协调者核验。
+
+新阻塞登记、批准撤销及进入 `blocked` 可先保存事实；同阶段事实维护不视为推进，不要求整体退回设计。恢复执行、正常阶段推进、登记新方案确认仍执行完整门禁；受保护状态中的方案字段或核查清单修改也需通过门禁。
 
 `status.design_check_issues` 保留完整诊断。任务查询及 `claim / complete / skip` 的实际写入按已知方案前置的 `task_ids` 限定关联核查项的影响范围，`resolved_task_ids` 表示已解除的任务；新前置尚未补入清单或延期批准被撤销时，只阻止受影响任务。未限定任务的前置、未关联已知前置的核查项，以及方案版本、文件、清单结构或独立复核失效，均按整体缺口处理。完整阶段门禁检查全部前置，不用任务范围豁免整体推进。
 
@@ -128,6 +130,16 @@ coordctl status --delivery /path/to/delivery.json --project /path/to/legacy/proj
 ```
 
 返回 JSON：`task` 包含任务目标、仓库、验收与交接要求，`dependencies` 包含直接上游任务及其已保存的完成结果。它不自动纳入后续修复；当前修订和有效批准按 [恢复约定](../skills/delivery-flow/references/recovery_and_corrections.md) 读取。
+
+### task-add：新增任务
+
+已确认的开发范围需要扩展时，协调者可向已登记的任务图追加一个 `pending` 任务：
+
+```bash
+"$COORD" task-add --project "$PROJECT" --delivery "$DELIVERY" --task-file /path/to/task.json
+```
+
+输入是一个符合下文任务字段的 JSON 对象，`status` 必须为 `pending`，且不能指定 owner、结果或处置结论。交付应处于 `control_ready` 或 `developing`；仓库工作区须先登记到交付记录。命令校验任务 ID 和依赖图，在同一锁内原子写入。既有任务、批准和决策日志保留。新增后按正常流程认领。
 
 ### claim：认领任务
 
