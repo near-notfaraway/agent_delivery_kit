@@ -1,30 +1,36 @@
 # coordctl CLI
 
-`coordctl` 管理 version 1 `project.json` 中的任务认领、依赖、完成证据、上下文和设计偏离记录。`status` 只读汇总整体交付，`delivery-update` 为协调者提供统一的整体记录写入入口。构建与试运行见 [README 的构建说明](../README.md#构建并试运行-cli)，实际交付准备见 [delivery-flow](../skills/delivery-flow/SKILL.md)。
+`coordctl` 管理 version 1 任务图的初始化、认领、依赖、完成证据、上下文和设计偏离记录。`status` 只读汇总整体交付，`delivery-update` 为协调者提供统一的整体记录写入入口。构建与试运行见 [README 的构建说明](../README.md#构建并试运行-cli)，实际交付准备见 [delivery-flow](../skills/delivery-flow/SKILL.md)。
 
-## 使用已有控制目录
+## 使用需求 CLI
 
-以下命令在需求的控制目录已准备完成后使用。将路径替换为实际值：
+将路径替换为实际值；`JOB` 在任务图就绪后使用：
 
 ```bash
 CONTROL_DIR=/absolute/path/to/requirement/control
 COORD="$CONTROL_DIR/bin/coordctl"
-PROJECT="$CONTROL_DIR/project.json"
+JOB="$CONTROL_DIR/job.json"
 DELIVERY=/absolute/path/to/requirement/delivery.json
 ```
 
 `KIT_DIR` 在流程中表示工具包的绝对路径。需求与方案、整体记录和控制材料的位置由交付流程定义。任务命令读取指定的控制文件，写入任务状态时还读取整体记录；`status` 与 `delivery-update` 操作 `delivery.json`，均不解析 Markdown 正文。恢复已有需求时沿用其入口和任务二进制；新版 CLI 可单独查询或更新旧整体记录。
 
-`claim`、`complete`、`skip` 必须同时传入 `--delivery` 和 `--project`。整体记录须通过 `control.project`、`control.directory` 或默认位置登记该任务图；文件别名按实际目标核对，不能借用另一份整体记录。旧记录可沿用已有版本及字段，不要求迁移任务图；位置未登记时，由协调者核实后通过 `delivery-update` 补齐。旧二进制不具备以下门禁，切换前停止旧写入者，在安全交接点更新 CLI 和调用参数，不覆盖活跃二进制。
+`claim`、`complete`、`skip`、`decide` 和 `task-add` 须同时传入 `--delivery` 和 `--job`。写入时，`--job` 必须指向按[记录路径顺序](#status检查整体交付和恢复位置)找到的同一实际文件。记录未指向正确任务图时，由协调者核实后通过 `delivery-update` 修正。上述命令按“整体记录 → 决策日志 → 任务图”的顺序持有各文件的 `.lock`，再核验并写入。
 
-这三个写入入口按“整体记录 → 决策日志 → 任务图”顺序持有目标文件名加 `.lock` 的锁，读取当前记录、核验条件并写入状态。任一检查失败退出 `1`，原记录内容不变；缺少必填参数退出 `2`。`status` 的查询结果不能替代写入时的检查。
+新版 CLI 继续接受旧参数 `--project`，两种参数选用一种；旧交付可沿用原记录字段和任务图，无需迁移。若仍在使用只支持旧参数或字段的二进制，先停止旧写入者，再在安全交接点切换 CLI 和调用参数；不覆盖活跃二进制。
+
+### 认领、首次完成和跳过的共同门禁
+
+`claim`、首次 `complete` 和 `skip` 只允许在 `control_ready` 或 `developing` 写入，并检查[待批决策](#decide记录设计偏离)、当前方案证据和任务阻塞。
+
+`status` 和上述写入按方案前置的 `task_ids` 限定影响，`resolved_task_ids` 标记已解除的任务。新前置未入清单或延期批准被撤销时，只阻止关联任务；前置未限定任务、核查项未关联已知前置，或方案版本、文件、清单结构、独立复核失效时，按整体缺口处理。有效延期可保留未解除的事实，既不阻塞普通任务，也不解除其他阶段的阻塞。完整诊断见 `status.design_check_issues`；整体阶段推进按[方案可行性检查](delivery-state-machine.md#方案可行性检查)执行。
 
 ## 命令
 
 ### delivery-update：统一写入整体记录
 
 ```bash
-coordctl delivery-update \
+"$COORD" delivery-update \
   --delivery /path/to/delivery.json \
   --patch /path/to/patch.json \
   --expected-sha256 "<读取快照的 SHA-256>"
@@ -42,7 +48,7 @@ cp "$DELIVERY" "$SNAPSHOT"
 # Read SNAPSHOT and prepare the patch before continuing.
 EXPECTED_SHA256="$(shasum -a 256 "$SNAPSHOT")" &&
 EXPECTED_SHA256="${EXPECTED_SHA256%% *}" &&
-coordctl delivery-update \
+"$COORD" delivery-update \
   --delivery "$DELIVERY" --patch /path/to/patch.json \
   --expected-sha256 "$EXPECTED_SHA256"
 rm "$SNAPSHOT"
@@ -50,25 +56,27 @@ rm "$SNAPSHOT"
 
 CLI 解析实际目标路径，使目录和文件的符号链接别名共用目标文件名加 `.lock` 的锁，通常为 `delivery.json.lock`。锁覆盖版本核对、读取、合并与同目录临时文件刷新后的原子替换。版本不匹配时退出 `1`，原记录不变；重新读取、合并后再更新，不能用写前重算当前文件摘要的方式绕过冲突。
 
-创建记录时，以填好的交付模板作为补丁，传 `--expected-sha256 absent`。目标已存在时拒绝覆盖；父目录须先存在。损坏的 JSON、非对象补丁或记录、无效摘要和读写失败都返回 `1`，不覆盖原记录。命令不核验批准真实性、不自动推断阶段或追加历史。
+损坏的 JSON、非对象补丁或记录、无效摘要、读写失败及阶段门禁拒绝都返回 `1`，不覆盖原记录。
 
-#### 方案可行性门禁
+#### 创建交付记录
 
-门禁核验技术设计阶段的[核查与复核输出结构](../skills/technical-design/references/feasibility_review.md#2-记录结构与一致性)父节正文；输入含 `document_review` 时，还核验其中[等价文档维护](../skills/technical-design/references/feasibility_review.md#等价文档维护)的输出。延期项使用[显式延期与放行](../skills/technical-design/references/feasibility_review.md#4-显式延期与放行)提供的当前版本批准依据。
+父目录须先存在。使用 `delivery-update --expected-sha256 absent --delivery <路径> --patch <路径>` 创建；目标已存在时拒绝覆盖。创建补丁只填写本次事实，例如：
 
-创建处于 `awaiting_design_review / design_confirmed / preparing_repos / repos_ready / preparing_control / control_ready / developing / awaiting_code_review / releasing / verifying / completed`，或 `blocked` 中以这些阶段为恢复目标的记录时执行完整门禁；进入上述阶段、新登记当前方案确认，以及在这些状态或方案 `awaiting_review / awaiting_confirmation / confirmed` 状态下修改方案字段或核查清单，也会检查。失败退出 `1` 且记录不变。
+```json
+{
+  "name": "item-contract",
+  "delivery_dir": "/absolute/path/to/requirement",
+  "kit_dir": "/absolute/path/to/agent_delivery_kit",
+  "control": {"coordctl": "control/bin/coordctl"},
+  "history": [{"reason": "建立交付记录", "evidence": "用户在当前会话提出 Item 契约需求"}]
+}
+```
 
-已有需求按[用户确认结项](../skills/delivery-flow/references/delivery_closeout.md#5-同步报告状态与引用)归档时，迁移到 `completed` 不要求补做方案核查。合并后的记录须清除 `resume_status`、设置有效的 `completed_at` 和 `control.state: archived`，在 `completion` 中填写 `basis: user_confirmed_requirement_complete`、非空的 `evidence` 和 `scope`，并以 `report` 指向需求目录内已落盘的非空报告。该路径不用于初始化、其他阶段推进或同时更新方案与核查清单；`status` 仍可读出历史核查缺口。确认真实性由协调者核验。
+按实际需要登记已确认的分支、工作区位置和授权依据。CLI 默认写入 `schema_version: 1`、`status: init`、需求及方案的默认正文路径和 `not_started` 状态，并用首条历史的时间填写 `created_at` 和 `updated_at`。没有事实可登记的可选字段可以省略。默认值只用于创建，更新旧记录时不回填。
 
-新阻塞登记、批准撤销及进入 `blocked` 可先保存事实；同阶段事实维护不视为推进，不要求整体退回设计。恢复执行、正常阶段推进、登记新方案确认仍执行完整门禁；受保护状态中的方案字段或核查清单修改也需通过门禁。
+创建或切换阶段时，按[整体交付状态机](delivery-state-machine.md)查合法路径和目标门禁，并按[阶段写入](delivery-state-machine.md#阶段写入)准备历史事件；同阶段修改方案字段或核查清单时，按[方案可行性检查](delivery-state-machine.md#方案可行性检查)核对适用范围。
 
-`status.design_check_issues` 保留完整诊断。任务查询及 `claim / complete / skip` 的实际写入按已知方案前置的 `task_ids` 限定关联核查项的影响范围，`resolved_task_ids` 表示已解除的任务；新前置尚未补入清单或延期批准被撤销时，只阻止受影响任务。未限定任务的前置、未关联已知前置的核查项，以及方案版本、文件、清单结构或独立复核失效，均按整体缺口处理。完整阶段门禁检查全部前置，不用任务范围豁免整体推进。
-
-有效延期的方案前置可保留未解除事实，查询和写入均不将其当作普通任务阻塞；延期不解除其他阶段的阻塞。三个任务写入入口还核对当前证据及其他关联阻塞，且只允许 `control_ready / developing` 阶段。精确重放已完成结果保持原有只读语义。
-
-旧记录的查询和不涉及受保护方案字段、核查清单的事实维护仍可执行，也可显式退回 `designing` 和方案修订状态；推进及任务写入没有旧记录豁免。CLI 校验记录和本地文件的一致性，不认证 reviewer；证据真实性、遗漏、编辑等价性和用户延期原话由协调者及独立复核者核验。直接改文件或使用旧二进制仍能绕过门禁，执行者须使用已更新的统一入口。
-
-控制目录尚未生成、旧二进制缺少此命令或归档已移除二进制时，在 `KIT_DIR` 运行 `go run ./cmd/coordctl delivery-update` 并传相同参数，不重建控制目录或覆盖活跃二进制。快照和补丁放在临时目录，用后清理。接入旧写入方式前先停止旧协调者和脚本；确认无人打开或使用后才删除 `.delivery.lock` 等旧锁，CLI 不自动删除它们。所有写入者必须切换到该命令，直接写文件仍能绕过文件锁。
+续接或收尾旧交付时，若没有可用的需求二进制，可运行 `go -C "$KIT_DIR/coordctl" run . delivery-update` 并传相同参数。该命令从 `coordctl/` 运行，`--delivery` 和 `--patch` 使用绝对路径。无需重建控制目录或覆盖活跃二进制。快照和补丁放在临时目录，用后清理。接入旧写入方式前先停止旧协调者和脚本；确认无人打开或使用后才删除 `.delivery.lock` 等旧锁，CLI 不自动删除它们。所有写入者必须切换到该命令，直接写文件仍能绕过文件锁。
 
 #### 记录修复提交与推送
 
@@ -92,17 +100,18 @@ CLI 解析实际目标路径，使目录和文件的符号链接别名共用目�
 ### status：检查整体交付和恢复位置
 
 ```bash
-coordctl status --delivery /path/to/delivery.json
-coordctl status --delivery /path/to/delivery.json --project /path/to/legacy/project.json
+"$COORD" status --delivery "$DELIVERY"
+"$COORD" status --delivery "$DELIVERY" --job "$JOB"
 ```
 
-优先读取显式的 `--project`，其次按 `delivery.json` 的 `control.project`、`control.directory` 或默认的 `control/project.json` 查找任务图。记录里的相对路径以 `delivery.json` 所在目录为准。尚未生成任务图的交付仍可查看阶段、阻塞和待评审文档。
+传 `--job` 时，`status` 诊断指定文件，无需与登记路径一致。不传时，按 `control.job` → `control.project` → `control.directory` 下的 `project.json` → `control/project.json` 查找；前一项已指定但文件缺失时，不回退到后一项。记录里的相对路径以 `delivery.json` 所在目录为准。任务图尚未生成时仍可查看整体阶段、阻塞和待评审文档。
 
 命令输出 JSON：
 
 | 字段 | 用途 |
 |---|---|
 | `stage`、`resume_stage` | 整体阶段和已记录的恢复阶段 |
+| `job` | 实际解析的任务图路径；旧输出字段 `project` 作为兼容别名 |
 | `blockers`、`pending_documents`、`pending_decisions` | 未解除的阻塞、待评审/确认的文档，以及缺少可用批准记录的决策 |
 | `graph_issues` | 任务图缺失、v1 格式不符、身份不匹配、重复 ID、悬空或循环依赖、非绝对 worktree 路径等问题。有问题时不给出可认领任务 |
 | `design_checks_sha256`、`design_check_issues` | 当前清单的规范化摘要及完整可行性诊断；无任务图也输出。任务按实际影响范围判断 `ready`，局部缺口不阻止独立任务 |
@@ -118,44 +127,54 @@ coordctl status --delivery /path/to/delivery.json --project /path/to/legacy/proj
 ### summary：查看状态
 
 ```bash
-"$COORD" summary --project "$PROJECT"
+"$COORD" summary --job "$JOB"
 ```
 
-返回 JSON：`counts` 按实际任务状态计数，`ready` 列出依赖均已 `completed` 或 `skipped`、且 worktree 未被其他任务认领的 `pending` 任务。没有可开始任务时，`ready` 为 `[]`。它是查询时的快照，实际能否开始以 `claim` 为准。输出不包含文档评审状态或待审批决策汇总。
+返回任务图概览：`counts` 按任务状态计数；`ready` 只按任务状态、依赖状态和 worktree 占用计算，无候选时为 `[]`。分派任务前读取 [`status.ready`](#status检查整体交付和恢复位置)。
 
 ### context：读取任务与上游交接
 
 ```bash
-"$COORD" context --project "$PROJECT" --task T1
+"$COORD" context --job "$JOB" --task T1
 ```
 
 返回 JSON：`task` 包含任务目标、仓库、验收与交接要求，`dependencies` 包含直接上游任务及其已保存的完成结果。它不自动纳入后续修复；当前修订和有效批准按 [恢复约定](../skills/delivery-flow/references/recovery_and_corrections.md) 读取。
+
+### job-init：创建初始任务图
+
+```bash
+"$COORD" job-init --delivery "$DELIVERY" --job-file /absolute/path/to/candidate.json
+```
+
+在 `preparing_control` 使用。`--job-file` 是候选任务图；CLI 在 `delivery.json` 同目录下已有的 `control/` 中创建 `job.json`，校验任务图版本、交付名称、非空任务列表、依赖关系以及每项任务的初始状态和登记的 Git worktree。创建使用与调度一致的整体记录和任务图锁。已有相同内容时成功返回，不重写；不同内容、已有旧任务图或登记了其他控制路径时拒绝。旧需求沿用原任务图。
+
+`job-init` 不推进整体阶段。用 `delivery-update` 登记 `control.job: "control/job.json"` 并按[进入条件](delivery-state-machine.md#进入条件)进入 `control_ready`。若创建成功但尚未登记，核对同一任务图后只补登记和推进。任务图格式保持 version 1。
 
 ### task-add：新增任务
 
 已确认的开发范围需要扩展时，协调者可向已登记的任务图追加一个 `pending` 任务：
 
 ```bash
-"$COORD" task-add --project "$PROJECT" --delivery "$DELIVERY" --task-file /path/to/task.json
+"$COORD" task-add --job "$JOB" --delivery "$DELIVERY" --task-file /path/to/task.json
 ```
 
-输入是一个符合下文任务字段的 JSON 对象，`status` 必须为 `pending`，且不能指定 owner、结果或处置结论。交付应处于 `control_ready` 或 `developing`；仓库工作区须先登记到交付记录。命令校验任务 ID 和依赖图，在同一锁内原子写入。既有任务、批准和决策日志保留。新增后按正常流程认领。
+输入为单个任务 JSON 对象，`status` 必须为 `pending`，且不得指定 `owner`、`result` 或 `resolution`。只在 `control_ready` 或 `developing` 追加。CLI 校验任务图结构，并核对新任务指向唯一已登记的 Git worktree 根目录；既有任务、批准和决策日志保留。新增后按正常流程认领。
 
 ### claim：认领任务
 
 ```bash
-"$COORD" claim --project "$PROJECT" --delivery "$DELIVERY" --task T1 --owner api-agent
+"$COORD" claim --job "$JOB" --delivery "$DELIVERY" --task T1 --owner api-agent
 ```
 
-任务必须为 `pending`，且全部依赖已 `completed` 或 `skipped`。成功后状态为 `claimed`，`owner` 保存认领者标识。同一任务的并发认领只有一个成功；同一控制文件内，指向同一实际 worktree 的不同任务也不能同时被认领，包括通过符号链接访问该目录。重复认领已 `claimed` 的任务会失败，不能用于恢复；续接前仍须核实原 writer 已停止。
+任务必须为 `pending`，且全部依赖已 `completed` 或 `skipped`。成功后状态为 `claimed`，`owner` 保存认领者标识。同一任务的并发认领只有一个成功；同一控制文件内，指向同一实际 worktree 的不同任务也不能同时被认领，包括通过符号链接访问该目录。重复认领已 `claimed` 的任务会失败；CLI 不提供超时回收或强制接管。
 
-本任务或直接上游有待批准决策时拒绝认领；已完成上游还须有可核验的当前消费修订，判断与 `status.revisions` 一致。历史结果满足回退条件时允许认领，不因缺少当前指针的提示而阻塞；修复记录或提交包含关系未核实时拒绝。`skipped` 上游保持原含义。无关任务的待批准决策不阻塞本任务。
+除[共同门禁](#认领首次完成和跳过的共同门禁)外，已完成的上游还须有 `status.revisions` 可核验的消费修订；符合回退条件的历史结果也可用。已跳过的上游无需提供修订。
 
 ### complete：保存完成证据
 
 ```bash
 "$COORD" complete \
-  --project "$PROJECT" --delivery "$DELIVERY" --task T1 --owner api-agent \
+  --job "$JOB" --delivery "$DELIVERY" --task T1 --owner api-agent \
   --commit "<本任务已核验的完整 Git SHA>" \
   --validation "<实际运行的验证及结果>" \
   --handoff "<固定依赖版本、获取方式及下游说明>"
@@ -163,7 +182,7 @@ coordctl status --delivery /path/to/delivery.json --project /path/to/legacy/proj
 
 任务必须为 `claimed`，`owner` 必须与记录中的认领者一致。`commit`、`validation` 和 `handoff` 均为必填；成功后状态为 `completed`，证据保存到 `result`。同一 owner 使用完全相同的证据重试时，命令成功且不改写记录；提交、验证或交接内容不同则报冲突，原结果保留。`--validation` 接收一个字符串，保存为含该字符串的数组。
 
-首次完成前，CLI 拒绝本任务或直接上游的待批准决策，并核验完整 Git SHA 在指定 worktree 中确为本地 commit 对象；不从远端获取对象。提交不存在或检查失败时，任务保持 `claimed`，下游不解锁。已完成任务的完全相同重试仍直接成功，不因后续决策或工作区变化改写历史结果。
+首次完成须通过[共同门禁](#认领首次完成和跳过的共同门禁)，并核验完整 Git SHA 在指定 worktree 中确为本地 commit 对象；CLI 不从远端获取对象。检查失败时，任务保持 `claimed`。
 
 验证和交接字段只检查非空。按[单仓交接步骤](../skills/task-execution/SKILL.md#5-授权提交与完成交接)核验真实提交、授权、验证和下游获取证据；[集成验收](../skills/integration-validation/SKILL.md)另核对实际功能。提交本身不解锁依赖。`complete` 使任务满足依赖的状态条件；协调者核验结果并同步当前交付修订后再调度，下游仍须通过 `claim` 的实际检查。
 
@@ -171,18 +190,18 @@ coordctl status --delivery /path/to/delivery.json --project /path/to/legacy/proj
 
 ```bash
 "$COORD" decide \
-  --project "$PROJECT" --id D1 --task T2 \
+  --job "$JOB" --delivery "$DELIVERY" --id D1 --task T2 \
   --original "原计划直接引用上游仓库" \
   --problem "会导致两个仓库的发布周期耦合" \
   --choice "改用本地 DTO，并通过契约测试保护" \
   --needs-approval
 ```
 
-除 `--needs-approval` 外，上述参数均为必填。决策追加到 `project.json` 同目录的 `decisions.jsonl`，每行一个 JSON 对象，包含 `id`、`task_id`、`original`、`problem`、`choice` 和 `needs_approval`。
+除 `--needs-approval` 外，上述参数均为必填。决策追加到任务图同目录的 `decisions.jsonl`，每行一个 JSON 对象，包含 `id`、`task_id`、`problem`、`choice` 和 `needs_approval`。
 
-相同 ID 和内容重试时成功但不追加记录；相同 ID、不同内容报冲突并保留原日志。如果既有日志有无法解析的行，命令报错并指出行号。
+相同 ID 和内容重试时成功但不追加记录；相同 ID、不同内容报冲突并保留原日志。如果既有日志有无法解析的行，命令报错并指出行号。交付已结项或任务图已归档时拒绝新增决定。
 
-`--needs-approval` 默认为 false。为 true 时，后续 `claim`、首次 `complete` 和 `skip` 会拒绝本任务及其直接下游，直到 `delivery.json.approvals` 中存在引用该决策 ID 的可用批准记录。已撤销、被替代、仍待确认或缺少 Reviewer、时间、证据的记录不放行。CLI 核验登记条件，不认证批准来源；真实确认及方案同步按 [delivery-flow](../skills/delivery-flow/SKILL.md#8-处理设计偏离阻塞与返工) 执行。
+`--needs-approval` 默认为 false。为 true 时，后续 `claim`、首次 `complete` 和 `skip` 会拒绝本任务及其直接下游，直到 `delivery.json.approvals` 中存在引用该决策 ID 的可用批准记录。已撤销、被替代、仍待确认或缺少 Reviewer、时间、证据的记录不放行。CLI 核验登记条件，不认证批准来源；真实确认及方案同步按[设计偏离](../skills/delivery-flow/SKILL.md#设计偏离)执行。
 
 ### skip：跳过无需实施的条件任务
 
@@ -190,17 +209,17 @@ coordctl status --delivery /path/to/delivery.json --project /path/to/legacy/proj
 
 ```bash
 "$COORD" skip \
-  --project "$PROJECT" --delivery "$DELIVERY" --task "<条件任务 ID>" \
+  --job "$JOB" --delivery "$DELIVERY" --task "<条件任务 ID>" \
   --reason "现有公开类型已兼容新契约，无需修改"
 ```
 
-任务必须为 `pending`，`reason` 必填。本任务或直接上游有待批准决策时拒绝，不能借跳过操作绕过决策门禁。成功后状态为 `skipped`，理由保存到 `resolution`；下游依赖检查将该任务视为已满足。合法条件任务仍可在上游未完成时跳过，不要求取得无需使用的上游修订。CLI 不判断跳过理由和下游产物是否充分，这项核查由协调者负责。
+任务必须为 `pending`，提供 `reason` 并通过[共同门禁](#认领首次完成和跳过的共同门禁)后，可在上游尚未完成时跳过。成功后状态为 `skipped`，理由保存到 `resolution`，下游依赖检查视该任务为已满足。跳过理由和下游所需产物由协调者核实。
 
 ## 控制文件字段
 
-[空任务模板](../templates/project_template.json) 和 [两任务示例](../README.md#任务与交接示例) 展示了 version 1 格式。初始化任务图按确认方案生成；运行后通过 CLI 修改任务状态。
+[两任务示例](../README.md#任务与交接示例)展示了 version 1 格式。初始化任务图按确认方案生成；运行后通过 CLI 修改任务状态。
 
-| 项目字段 | 含义 |
+| 任务图字段 | 含义 |
 |---|---|
 | `version` | 当前格式为 `1` |
 | `name` | 需求名称 |

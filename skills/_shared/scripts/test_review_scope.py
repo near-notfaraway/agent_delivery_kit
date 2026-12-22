@@ -19,8 +19,8 @@ class ReviewScopeTest(ReviewEvidenceFixture):
         cls.addClassCleanup(cls.cli_dir.cleanup)
         cls.coord = Path(cls.cli_dir.name) / "coordctl"
         build = subprocess.run(
-            ["go", "build", "-o", cls.coord, "./cmd/coordctl"],
-            cwd=Path(__file__).resolve().parents[3], capture_output=True, text=True,
+            ["go", "build", "-o", cls.coord, "."],
+            cwd=Path(__file__).resolve().parents[3] / "coordctl", capture_output=True, text=True,
         )
         if build.returncode:
             raise RuntimeError(build.stdout + build.stderr)
@@ -171,15 +171,15 @@ class ReviewScopeTest(ReviewEvidenceFixture):
         code, report = self.check()
         self.assertEqual(code, 1)
         key = report["authorization_keys"]["feature"]
-        project = self.root / "project.json"
-        project.write_text(json.dumps(dict(version=1, name="demo", tasks=[dict(
+        job = self.root / "job.json"
+        job.write_text(json.dumps(dict(version=1, name="demo", tasks=[dict(
             id="api", repo=str(self.repo), status="claimed", owner="writer", depends_on=[],
         )])))
         delivery = self.root / "delivery.json"
         delivery.write_text(json.dumps(dict(schema_version=1, name="demo", status="developing",
-                                            control=dict(project=str(project)))))
+                                            control=dict(job=str(job)))))
         decision_args = [
-            self.coord, "decide", "--project", project, "--id", "fix", "--task", "api",
+            self.coord, "decide", "--delivery", delivery, "--job", job, "--id", "fix", "--task", "api",
             "--original", "Leave existing behavior", "--problem", "Confirmed severe corruption",
             "--choice", "Retain fix; review-scope:" + key, "--needs-approval",
         ]

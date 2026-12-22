@@ -7,7 +7,7 @@ import (
 	"io"
 	"os"
 
-	"example.com/agent_delivery_kit/internal/control"
+	"example.com/agent_delivery_kit/coordctl/internal/delivery_control"
 )
 
 func main() {
@@ -16,7 +16,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: coordctl <claim|complete|context|decide|delivery-update|skip|status|summary|task-add> [flags]")
+		fmt.Fprintln(stderr, "usage: coordctl <claim|complete|context|decide|delivery-update|job-init|skip|status|summary|task-add> [flags]")
 		return 2
 	}
 
@@ -40,7 +40,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		if *correction != "" {
-			if err := control.UpdateDeliveryCorrection(*delivery, *correction, *commit, *pushEvidence, *expected); err != nil {
+			if err := delivery_control.UpdateDeliveryCorrection(*delivery, *correction, *commit, *pushEvidence, *expected); err != nil {
 				fmt.Fprintln(stderr, err)
 				return 1
 			}
@@ -52,24 +52,49 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		if err := control.UpdateDelivery(*delivery, patch, *expected); err != nil {
+		if err := delivery_control.UpdateDelivery(*delivery, patch, *expected); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
 		fmt.Fprintf(stdout, "updated delivery %s\n", *delivery)
 		return 0
 
+	case "job-init":
+		flags := flag.NewFlagSet("job-init", flag.ContinueOnError)
+		flags.SetOutput(stderr)
+		delivery := flags.String("delivery", "", "path to delivery JSON")
+		jobFile := flags.String("job-file", "", "path to the candidate task graph JSON")
+		if err := flags.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if *delivery == "" || *jobFile == "" || flags.NArg() != 0 {
+			fmt.Fprintln(stderr, "usage: coordctl job-init --delivery <path> --job-file <path>")
+			return 2
+		}
+		data, err := os.ReadFile(*jobFile)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		path, err := delivery_control.InitJob(*delivery, data)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "initialized task graph %s\n", path)
+		return 0
+
 	case "task-add":
 		flags := flag.NewFlagSet("task-add", flag.ContinueOnError)
 		flags.SetOutput(stderr)
-		project := flags.String("project", "", "path to project JSON")
+		job := jobFlag(flags)
 		delivery := flags.String("delivery", "", "path to the registered delivery JSON")
 		taskFile := flags.String("task-file", "", "path to one pending task JSON object")
 		if err := flags.Parse(args[1:]); err != nil {
 			return 2
 		}
-		if *project == "" || *delivery == "" || *taskFile == "" || flags.NArg() != 0 {
-			fmt.Fprintln(stderr, "project, delivery, and task-file are required")
+		if *job == "" || *delivery == "" || *taskFile == "" || flags.NArg() != 0 {
+			fmt.Fprintln(stderr, "job, delivery, and task-file are required")
 			return 2
 		}
 		data, err := os.ReadFile(*taskFile)
@@ -77,7 +102,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		id, err := control.NewStore(*project).AddTask(*delivery, data)
+		id, err := delivery_control.NewStore(*job).AddTask(*delivery, data)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
@@ -88,18 +113,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "claim":
 		flags := flag.NewFlagSet("claim", flag.ContinueOnError)
 		flags.SetOutput(stderr)
-		project := flags.String("project", "", "path to project JSON")
+		job := jobFlag(flags)
 		delivery := flags.String("delivery", "", "path to the registered delivery JSON")
 		task := flags.String("task", "", "task ID")
 		owner := flags.String("owner", "", "agent owner")
 		if err := flags.Parse(args[1:]); err != nil {
 			return 2
 		}
-		if *project == "" || *delivery == "" || *task == "" || *owner == "" || flags.NArg() != 0 {
-			fmt.Fprintln(stderr, "project, delivery, task, and owner are required")
+		if *job == "" || *delivery == "" || *task == "" || *owner == "" || flags.NArg() != 0 {
+			fmt.Fprintln(stderr, "job, delivery, task, and owner are required")
 			return 2
 		}
-		if err := control.NewStore(*project).Claim(*task, *owner, *delivery); err != nil {
+		if err := delivery_control.NewStore(*job).Claim(*task, *owner, *delivery); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
@@ -109,7 +134,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "complete":
 		flags := flag.NewFlagSet("complete", flag.ContinueOnError)
 		flags.SetOutput(stderr)
-		project := flags.String("project", "", "path to project JSON")
+		job := jobFlag(flags)
 		delivery := flags.String("delivery", "", "path to the registered delivery JSON")
 		task := flags.String("task", "", "task ID")
 		owner := flags.String("owner", "", "agent owner")
@@ -123,12 +148,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "commit, validation, and handoff are required")
 			return 2
 		}
-		if *project == "" || *delivery == "" || *task == "" || *owner == "" || flags.NArg() != 0 {
-			fmt.Fprintln(stderr, "project, delivery, task, and owner are required")
+		if *job == "" || *delivery == "" || *task == "" || *owner == "" || flags.NArg() != 0 {
+			fmt.Fprintln(stderr, "job, delivery, task, and owner are required")
 			return 2
 		}
-		evidence := control.Completion{Commit: *commit, Validation: []string{*validation}, Handoff: *handoff}
-		if err := control.NewStore(*project).Complete(*task, *owner, evidence, *delivery); err != nil {
+		evidence := delivery_control.Completion{Commit: *commit, Validation: []string{*validation}, Handoff: *handoff}
+		if err := delivery_control.NewStore(*job).Complete(*task, *owner, evidence, *delivery); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
@@ -138,16 +163,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "context":
 		flags := flag.NewFlagSet("context", flag.ContinueOnError)
 		flags.SetOutput(stderr)
-		project := flags.String("project", "", "path to project JSON")
+		job := jobFlag(flags)
 		task := flags.String("task", "", "task ID")
 		if err := flags.Parse(args[1:]); err != nil {
 			return 2
 		}
-		if *project == "" || *task == "" {
-			fmt.Fprintln(stderr, "project and task are required")
+		if *job == "" || *task == "" {
+			fmt.Fprintln(stderr, "job and task are required")
 			return 2
 		}
-		context, err := control.NewStore(*project).Context(*task)
+		context, err := delivery_control.NewStore(*job).Context(*task)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
@@ -157,7 +182,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "decide":
 		flags := flag.NewFlagSet("decide", flag.ContinueOnError)
 		flags.SetOutput(stderr)
-		project := flags.String("project", "", "path to project JSON")
+		job := jobFlag(flags)
+		delivery := flags.String("delivery", "", "path to delivery JSON")
 		id := flags.String("id", "", "decision ID")
 		task := flags.String("task", "", "task ID")
 		original := flags.String("original", "", "original design")
@@ -167,12 +193,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if err := flags.Parse(args[1:]); err != nil {
 			return 2
 		}
-		if *project == "" || *id == "" || *task == "" || *original == "" || *problem == "" || *choice == "" {
-			fmt.Fprintln(stderr, "project, id, task, original, problem, and choice are required")
+		if *job == "" || *delivery == "" || *id == "" || *task == "" || *original == "" || *problem == "" || *choice == "" {
+			fmt.Fprintln(stderr, "job, delivery, id, task, original, problem, and choice are required")
 			return 2
 		}
-		decision := control.Decision{ID: *id, TaskID: *task, Original: *original, Problem: *problem, Choice: *choice, NeedsApproval: *needsApproval}
-		if err := control.NewStore(*project).AddDecision(decision); err != nil {
+		decision := delivery_control.Decision{ID: *id, TaskID: *task, Original: *original, Problem: *problem, Choice: *choice, NeedsApproval: *needsApproval}
+		if err := delivery_control.NewStore(*job).AddDecision(decision, *delivery); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
@@ -182,18 +208,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "skip":
 		flags := flag.NewFlagSet("skip", flag.ContinueOnError)
 		flags.SetOutput(stderr)
-		project := flags.String("project", "", "path to project JSON")
+		job := jobFlag(flags)
 		delivery := flags.String("delivery", "", "path to the registered delivery JSON")
 		task := flags.String("task", "", "task ID")
 		reason := flags.String("reason", "", "reason the task is unnecessary")
 		if err := flags.Parse(args[1:]); err != nil {
 			return 2
 		}
-		if *project == "" || *delivery == "" || *task == "" || *reason == "" || flags.NArg() != 0 {
-			fmt.Fprintln(stderr, "project, delivery, task, and reason are required")
+		if *job == "" || *delivery == "" || *task == "" || *reason == "" || flags.NArg() != 0 {
+			fmt.Fprintln(stderr, "job, delivery, task, and reason are required")
 			return 2
 		}
-		if err := control.NewStore(*project).Skip(*task, *reason, *delivery); err != nil {
+		if err := delivery_control.NewStore(*job).Skip(*task, *reason, *delivery); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
@@ -204,15 +230,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 		flags := flag.NewFlagSet("status", flag.ContinueOnError)
 		flags.SetOutput(stderr)
 		delivery := flags.String("delivery", "", "path to delivery JSON")
-		project := flags.String("project", "", "override path to project JSON")
+		job := jobFlag(flags)
 		if err := flags.Parse(args[1:]); err != nil {
 			return 2
 		}
 		if *delivery == "" || flags.NArg() != 0 {
-			fmt.Fprintln(stderr, "usage: coordctl status --delivery <path> [--project <path>]")
+			fmt.Fprintln(stderr, "usage: coordctl status --delivery <path> [--job <path>]")
 			return 2
 		}
-		status, err := control.ReadDeliveryStatus(*delivery, *project)
+		status, err := delivery_control.ReadDeliveryStatus(*delivery, *job)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
@@ -222,15 +248,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "summary":
 		flags := flag.NewFlagSet("summary", flag.ContinueOnError)
 		flags.SetOutput(stderr)
-		project := flags.String("project", "", "path to project JSON")
+		job := jobFlag(flags)
 		if err := flags.Parse(args[1:]); err != nil {
 			return 2
 		}
-		if *project == "" {
-			fmt.Fprintln(stderr, "project is required")
+		if *job == "" {
+			fmt.Fprintln(stderr, "job is required")
 			return 2
 		}
-		summary, err := control.NewStore(*project).Summary()
+		summary, err := delivery_control.NewStore(*job).Summary()
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
@@ -240,6 +266,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "unknown command %q\n", args[0])
 		return 2
 	}
+}
+
+func jobFlag(flags *flag.FlagSet) *string {
+	job := flags.String("job", "", "path to task graph JSON")
+	flags.StringVar(job, "project", "", "legacy alias for -job")
+	return job
 }
 
 func writeJSON(value any, stdout, stderr io.Writer) int {

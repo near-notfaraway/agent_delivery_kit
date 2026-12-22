@@ -42,7 +42,7 @@ python3 "$KIT_DIR/skills/_shared/scripts/review_evidence.py" \
 
 ### 目的覆盖检查
 
-[`review_scope.py`](../scripts/review_scope.py) 使用同一 Python 和 Git 环境。实现者根据 `manifest.json.changes` 准备目的及依据，分类、严重程度和确认结论采用 Reviewer 提供的评审结果，机器记录保存在已分配的评审或验证入口。脚本只核验块的覆盖和记录条件；一个块包含不同目的时，评审结果须分别说明。
+[`review_scope.py`](../scripts/review_scope.py) 使用同一 Python 和 Git 环境。实现者根据 `manifest.json.changes` 准备目的及依据，分类、严重程度和确认结论取自 Reviewer 的评审结果。机器记录保存在已分配的评审或验证入口。
 
 输入 JSON 对象包含以下字段：
 
@@ -53,7 +53,7 @@ python3 "$KIT_DIR/skills/_shared/scripts/review_evidence.py" \
 | `excluded_untracked` | 对象，以每个 `omitted_untracked` 路径为键、排除理由为值；没有遗漏时为空对象。 |
 | `purposes` | 目的数组，每项有唯一 `id`、非空 `changes` 标识列表、`purpose` 说明、`basis` 依据文件路径、`classification` 和 `verdict`。 |
 
-`classification` 为 `requirement`、`extra` 或 `unresolved`，分别表示评审输出中的需求内、需求外和待核实。`verdict` 只有 Reviewer 实际确认后的 `confirmed` 能通过。`extra` 另有 `severity`（`low`、`medium`、`high`）、`trigger`、`impact`、`affected_scope`、`recovery`、`risk` 和 `problem_evidence` 文件路径，分别记录触发条件、后果、范围、现有恢复办法、新修正的兼容风险和问题证据。文件路径可相对目的 JSON；依据可引用现有需求、源码、验证或批准材料，不为填字段新造证明文件。待核实不能放行。
+`classification` 为 `requirement`、`extra` 或 `unresolved`，分别表示评审输出中的需求内、需求外和待核实。`verdict: confirmed` 表示 Reviewer 已核实该目的和依据，用户授权另由 `decision_id` 关联。`extra` 另有 `severity`（`low`、`medium`、`high`）、`trigger`、`impact`、`affected_scope`、`recovery`、`risk` 和 `problem_evidence` 文件路径，分别记录触发条件、后果、范围、现有恢复办法、新修正的兼容风险和问题证据。文件路径可相对目的 JSON，依据可引用现有材料。
 
 ```bash
 python3 "$KIT_DIR/skills/_shared/scripts/review_scope.py" \
@@ -64,7 +64,7 @@ python3 "$KIT_DIR/skills/_shared/scripts/review_scope.py" \
 
 脚本拒绝漏项、重复归属、未知块、旧候选、未确认目的、缺依据和未说明的排除。代码变动后先重新冻结，再针对新候选核对目的；读取旧证据只能检查旧候选，不能证明当前工作树未变。
 
-尚未获授权的低、中严重度需求外改动返回 `remove_extra`，移除后重新冻结和核对。高严重度返回 `authorization_required` 及该目的的 `authorization_keys`。mainAgent 按真实范围组织用户决定；通过现有 `coordctl decide --needs-approval` 登记，在 `--choice` 中以独立空白分隔的 `review-scope:<对应键>` 关联具体改动。该键绑定基线、候选树、变更块、目的、严重程度、问题说明及依据文件内容，不能用它代替向用户说明问题。用户明确允许后，通过既有整体记录入口保存引用该决策的批准。
+脚本在 `authorization_keys` 中按目的 ID 提供范围键。`extra` 未填 `decision_id` 时，低、中严重度返回 `remove_extra`，高严重度返回 `authorization_required`。需要关联决策时，协调者使用 `coordctl decide --needs-approval`，在 `--choice` 中以空白分隔独立的 `review-scope:<对应键>`；实际批准须引用该决策。范围键绑定基线、候选树、变更块、目的、严重程度、问题说明及依据文件内容。
 
 已有明确授权的需求外目的填写 `decision_id`，再执行：
 
@@ -74,7 +74,7 @@ python3 "$KIT_DIR/skills/_shared/scripts/review_scope.py" \
   --coord "$COORD" --delivery "$DELIVERY" --task "$TASK_ID"
 ```
 
-脚本只读调用 `coordctl status`，使用登记的任务图，核对候选仓库、决策所属任务、`needs_approval`、范围键和待批准结果；不另写一套批准有效性规则，也不写交付状态。目的、候选或依据变化使旧范围键失效。旧授权没有范围键时，协调者核对原批准是否覆盖该具体范围；覆盖时新增范围关联决策并引用原批准证据，保留旧决策和历史，不自动要求用户重新批准。用户已明确授权的低、中严重度改动也可按此方式沿用，不能因默认退回规则撤销实际授权。
+脚本只读调用 `coordctl status`，使用登记的任务图，核对候选仓库、决策所属任务、`needs_approval`、范围键和待批准结果；不写交付状态。目的、候选或依据变化使旧范围键失效。若协调者已核实旧授权覆盖当前具体范围但尚无范围键，可新增关联决策、引用原批准证据并保留旧历史；各严重度均可登记实际已有的授权。
 
 stdout 返回 JSON，`scope_ready=true` 且退出 `0` 仅表示目的覆盖和登记条件满足；有待处理事项时退出 `1` 并列出 `issues`。结果记录候选、累计差异和目的 JSON 的摘要，可直接保存到同一验证入口。脚本不验证目的说明是否属实、不认证 Reviewer 或用户、不确认测试通过；它尚未接入 `complete` 门禁。
 

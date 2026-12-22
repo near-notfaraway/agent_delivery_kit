@@ -13,28 +13,14 @@ mainAgent 按任务复杂度、行为边界和验证条件确定初始划分：
 - 里程碑只安排开发与评审顺序，不构成业务或环境差异。共性实现被划分割裂时调整边界，不为排期制造临时分支或类型特例。
 - 方案内划分无需单独审批；范围、契约或验收变化按设计偏离流程确认。
 
-计划及当前续接位置统一保存在 `control/execution.md`；审查、用户确认和验证事实留在各自所属入口并引用，不另建里程碑状态文件或任务图字段。后续执行者只读核查后可提出细化建议，mainAgent 核定并更新此入口。
+任务范围、里程碑和当前续接位置统一记在 `control/execution.md`，仅由协调者维护。执行者交回调整建议和证据入口，由协调者核定后更新。审查、用户确认和验证事实留在各自所属入口并引用，不另建里程碑状态文件或任务图字段。
 
 ## 2. 生成并核验控制材料
 
-创建 `CONTROL_DIR`：
+1. **准备执行说明。** 核对根目录最新需求及方案的有效确认，按第 1 节准备 `execution.md`。首次建图使用 `delivery.json` 同级的 `control/`，缺失时补建；已有图则沿用已核实的控制材料位置。引用正文绝对路径和确认版本，不复制正文；用实际名称或已有编号映射任务、需求验收、模块与验证用例。写明依赖原因、仓库边界、逐仓里程碑、检查命令、运行条件、执行时点和交接要求。验收覆盖设计要求、必要的代码评审、仓库检查和相关测试；交接明确接口与数据契约、不可变修订、兼容性和下游用法，涉及固定依赖或产物时按[可消费交接](../../_shared/references/validation.md#3-可消费交接)明确获取方式和解析验证要求。
+2. **编制或沿用任务图。** 首次只用 [version 1 任务图字段](../../../docs/cli.md#控制文件字段)在本次 runtime 生成候选 JSON；已有图则沿用原路径。用仓库名开头写任务标题；单任务仓库的 `id` 用仓库别名，多任务仓库用 `<仓库别名>-<范围>`。核对任务覆盖确认方案且均在仓库授权范围内，将适用的验收和交接要求写入各任务；同一 worktree 的多个写任务通过依赖或协调调度串行执行。
+3. **建图并核验。** 复用已核实的需求 CLI 作为 `COORD`，以整体记录路径作为 `DELIVERY`。旧需求缺少可用二进制时按[准备需求独立 CLI](../SKILL.md#准备需求独立-cli)补建，替换旧二进制时遵守 [CLI 安全交接要求](../../../docs/cli.md#使用需求-cli)。首次执行 [job-init](../../../docs/cli.md#job-init创建初始任务图)，中断也按该命令的恢复规则续接。以实际任务图路径作为 `JOB`，用 `status --delivery "$DELIVERY" --job "$JOB"` 确认 `graph_issues` 为空。协调者核实确认依据、授权范围和证据质量后，通过 `delivery-update` 按[状态机进入条件](../../../docs/delivery-state-machine.md#进入条件)进入 `control_ready`，同时补齐缺失的 `control.job` 登记；已有有效登记则沿用，补建或替换 CLI 时一并登记 `control.coordctl`。将 `COORD`、`JOB` 和 `DELIVERY` 的已核实绝对路径交给执行者。
 
-1. 核对根目录最新需求、方案及其有效确认，直接引用正文绝对路径和确认版本；确认时间、依据与关键变更保存在整体记录及原文维护信息中，不在控制目录复制正文或按版本保存全文快照。
-2. 根据确认方案和第 1 节生成 `execution.md`，写清绝对路径、确认版本、需求验收/模块/验证用例与任务的对应关系、依赖原因、仓库边界、逐仓里程碑、验证命令和交接要求。使用实际名称或已有编号，不要求人工评审稿先提供编号映射表。
-3. 从 [`templates/project_template.json`](../../../templates/project_template.json) 生成 `project.json`，保留 `version: 1`。根据实际方案生成任务，不复制 README 的示例任务图。
-4. 每项任务填写唯一 `id`、唯一授权 worktree 的绝对路径 `repo`、`title`、`objective`、`acceptance`、`handoff_requirements`、`depends_on` 和初始 `status: pending`。一个仓库只有一个任务时，`id` 直接使用仓库别名，`title` 以仓库名开头；同一仓库确有多个任务时，使用 `<仓库别名>-<范围>`，并在标题中保留仓库名。不要只用 `contract`、`core`、`forwarding` 等抽象能力名隐藏任务对应的仓库。不添加整体阶段、审批或 Agent 调度字段。
-5. 检查任务 ID 唯一、引用存在、无自依赖或环、仓库授权正确，且方案范围被完整覆盖。同一 worktree 的多个写任务用依赖或协调调度串行化。
-6. 验收须包括符合设计、必要代码 Review、仓库要求的检查与相关测试；从确认方案、仓库指令和准备记录确定检查命令、运行条件及执行时点。交接须包括接口/数据契约、不可变修订、可消费的固定依赖/产物及解析验证、兼容及下游使用方式；涉及固定依赖或产物时，读[可消费交接](../../_shared/references/validation.md#3-可消费交接)第 3 节的合同与证据要求，写入任务交接条件。
-7. 在 `KIT_DIR` 为本需求构建独立 CLI 前，按[执行前核查](../../_shared/references/validation.md#1-执行前核查)第 1 节正文中适用本次构建的要求核对运行条件。构建不覆盖活跃二进制；使用 Go 默认缓存或本会话明确配置的 `GOCACHE`，沿用已有资源记录，并将实际缓存位置和配置提供给后续执行者：
+不要将活跃任务图或 `decisions.jsonl` 当成开发/测试夹具。
 
-```bash
-go build -o "$CONTROL_DIR/bin/coordctl" ./cmd/coordctl
-```
-
-设置 `COORD="$CONTROL_DIR/bin/coordctl"`、`PROJECT="$CONTROL_DIR/project.json"`、`DELIVERY="$DELIVERY_DIR/delivery.json"`，将实际路径提供给执行者。整体记录的 `control` 登记该任务图；`claim`、`complete`、`skip` 同时传入 `--delivery "$DELIVERY"`。用 `status --delivery "$DELIVERY" --project "$PROJECT"` 检查 `graph_issues` 并核对任务范围；旧 CLI 没有 `status` 时，用 `summary` 和逐任务 `context` 核对。文档确认真实性、授权范围和证据质量仍由协调者判断。
-
-命令、字段和退出码查询 [CLI 文档](../../../docs/cli.md)。
-
-控制文件初始化后，任务状态通过 CLI 修改。不要将真实活跃 `project.json` 或 `decisions.jsonl` 当成开发/测试夹具。
-
-准备脚本只实现本次初始化时放本次 runtime；结果写入既有准备/控制验证入口，不要求每个需求另建初始化报告、准备 JSON 或记录脚本。状态写入辅助必须遵循[写入与去重](recovery_and_corrections.md#4-写入与去重)，不把一次性脚本作为可盲目重跑的标准工具。
+初始化结果写入既有准备或验证入口。需要辅助脚本时，按[复制、冻结与脚本管理](../../_shared/references/artifact_management.md#3-控制复制冻结与脚本数量)处理；脚本涉及整体状态写入时另查[整体记录写入与去重](delivery_records.md#整体记录写入与去重)。

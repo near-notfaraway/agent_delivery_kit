@@ -1,4 +1,4 @@
-package control
+package delivery_control
 
 import (
 	"bytes"
@@ -328,9 +328,9 @@ func (s *Store) save(project *Project) error {
 }
 
 // AddDecision appends a decision once, preserving previous records byte for byte.
-func (s *Store) AddDecision(decision Decision) error {
-	path := filepath.Join(filepath.Dir(s.path), "decisions.jsonl")
-	return withLock(path, func() error {
+func (s *Store) AddDecision(decision Decision, deliveryPath string) error {
+	return s.withTaskRecords(deliveryPath, func(s *Store, record deliveryRecord) error {
+		path := filepath.Join(filepath.Dir(s.path), "decisions.jsonl")
 		data, err := os.ReadFile(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -355,14 +355,17 @@ func (s *Store) AddDecision(decision Decision) error {
 		if found {
 			return nil
 		}
-		record, err := json.Marshal(decision)
+		if record.Status == "completed" || record.Control.State == "archived" {
+			return fmt.Errorf("delivery_stage: cannot add decisions to a completed or archived delivery")
+		}
+		encoded, err := json.Marshal(decision)
 		if err != nil {
 			return err
 		}
 		if len(data) != 0 && data[len(data)-1] != '\n' {
 			data = append(data, '\n')
 		}
-		return writeAtomic(path, append(append(data, record...), '\n'))
+		return writeAtomic(path, append(append(data, encoded...), '\n'))
 	})
 }
 

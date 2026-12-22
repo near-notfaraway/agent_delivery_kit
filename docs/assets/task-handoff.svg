@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1120" height="420" viewBox="0 0 1120 420" role="img" aria-labelledby="title description">
   <title id="title">API 与 SDK 的任务依赖和交接示例</title>
-  <desc id="description">虚构任务 sdk 依赖 api。api-agent 实现、验证、评审并获授权提交后，核验固定交接，再用 complete 将 commit、validation 和 handoff 保存到 project.json 的 result。协调者同步当前修订，读取 summary 并分派任务。sdk 执行者读取 context 中的原交接证据，另核对当前修订，成功 claim 后实施。ready 是计算结果，不是持久化任务状态。</desc>
+  <desc id="description">虚构任务 sdk 依赖 api。api-agent 实现、验证、评审并获授权提交后，核验固定交接，再用 complete 将 commit、validation 和 handoff 保存到任务图的 result。协调者同步当前修订，读取 status.ready 并分派任务。sdk 执行者读取 context 中的原交接证据，另核对当前修订，成功 claim 后实施。ready 是计算结果，不是持久化任务状态。</desc>
   <rect width="1120" height="420" rx="10" fill="#f8fafc"/>
   <g font-family="system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif">
     <text x="32" y="49" font-size="30" font-weight="650" fill="#0f172a">API → SDK：依赖如何解锁</text>
@@ -32,8 +32,8 @@
       <text x="512" y="220">固定修订</text>
       <text x="512" y="253">实际验证结果</text>
       <text x="512" y="286">契约与获取证据</text>
-      <text x="392" y="328">保存在 project.json</text>
-      <text x="780" y="220">summary：进入 ready 列表</text>
+      <text x="392" y="328">保存在任务图</text>
+      <text x="780" y="220">status.ready：分派候选</text>
       <text x="780" y="253">核对上游证据与当前修订</text>
       <text x="780" y="286">claim：认领后适配 Item 类型</text>
     </g>

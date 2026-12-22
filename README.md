@@ -138,7 +138,8 @@ Agent 会依次交付以下材料。你围绕当前版本和范围确认结果�
 | `requirement.md` / `design.md` | 各保留一份最新正文；两份文档可分别关联线上文档并按需同步 |
 | `sources/` | 按需保存输入原文及来源索引，供复核及接手 |
 | `delivery.json` | 协调者通过 `coordctl delivery-update` 维护的整体进度、确认记录和当前交付修订 |
-| `control/` | 全部授权仓库就绪后生成，包含 `execution.md` 执行说明、`project.json` 任务图、决策日志及需求独立的 CLI |
+| `control/bin/coordctl` | 建立需求时构建并登记，用于创建和维护交付记录 |
+| `control/` 中的执行材料 | 方案确认、授权仓库就绪后生成 `execution.md` 和 `job.json`；决策按需记录在 `decisions.jsonl` |
 | `reviews/` / `validation/` | 任务或里程碑的技术评审稿、固定差异、验证结果及证据；集成验收方案与结果默认在 `validation/integration.md` |
 | `repos/` | 各业务仓库的隔离 worktree |
 | `delivery-report.md` | 最终交付结果、各仓库修订及下游交接说明 |
@@ -154,7 +155,7 @@ Agent 会依次交付以下材料。你围绕当前版本和范围确认结果�
 - **业务仓库**：Git、对应语言工具链、可获取的依赖和所需隔离验证环境。
 - **评审证据工具**：使用自带 Python 脚本时，需要 Python 3.9+ 和 Git 2.33+。
 
-无需安装外部 Skills 或自定义 Agent。`agents/` 中的需求设计、任务评审和集成验收角色可按宿主能力配置，见[委派与角色配置](skills/delivery-flow/references/agent_delegation.md)。
+无需安装外部 Skills 或自定义 Agent。`agents/` 中的需求设计、任务评审和集成验收角色可按宿主能力安装，见[配置可选专业角色](skills/agent-delivery-kit/references/optional-agent-setup.md)。
 
 ## 使用边界
 
@@ -177,6 +178,7 @@ Agent 会依次交付以下材料。你围绕当前版本和范围确认结果�
 | [验证规则](skills/_shared/references/validation.md) / [证据工具](skills/_shared/references/evidence_freezing.md) | 运行条件、证据冻结、结果复用和目的覆盖 |
 | [恢复与返工](skills/delivery-flow/references/recovery_and_corrections.md) / [交付收尾](skills/delivery-flow/references/delivery_closeout.md) | 中断续接、修复交付、报告与归档 |
 | [CLI 参考](docs/cli.md) | 命令、状态字段、程序检查和退出码 |
+| [整体交付状态机](docs/delivery-state-machine.md) | 整体阶段、合法跳转、进入条件和写入行为 |
 
 模板与扩展规则从对应 Skill 的相对链接进入，按当前阶段读取。维护工具包自身的代码、Skills 或文档时，遵循根目录 [AGENTS.md](AGENTS.md)。
 
@@ -193,8 +195,6 @@ Skills 指导 Agent 执行各阶段，模板组织输入和产出，`coordctl` �
 [`review_evidence.py`](skills/_shared/scripts/review_evidence.py) 从同一候选重建累计与增量差异；[`review_scope.py`](skills/_shared/scripts/review_scope.py) 检查累计或增量的变更块目的覆盖及需求外授权关联。两者帮助评审者定位遗漏并核对记录，实际业务判断和批准仍由相应执行者及用户完成。
 
 你通常通过对话使用工具包，无需手写任务图或逐条运行状态命令。需要查看或接入自动化时，再查 [CLI 参考](docs/cli.md)。
-
-[控制文件模板](templates/project_template.json)提供 version 1 的空任务图，实际任务图按确认方案生成。
 
 ### 任务与交接示例
 
@@ -238,7 +238,7 @@ Skills 指导 Agent 执行各阶段，模板组织输入和产出，`coordctl` �
 }
 ```
 
-初始 `summary.ready` 只有 `api`。它完成后，CLI 保存的任务字段片段如下，尖括号内容需替换为真实值：
+在整体交付允许调度且没有其他阻塞时，初始 `status.ready` 只有 `api`。它完成后，CLI 保存的任务字段片段如下，尖括号内容需替换为真实值：
 
 ```json
 {
@@ -255,7 +255,7 @@ Skills 指导 Agent 执行各阶段，模板组织输入和产出，`coordctl` �
 
 `context --task sdk` 返回任务边界及 API 的原完成证据；当前交付修订及有效修复另行核对。
 
-`summary.ready` 只按任务状态、依赖状态和 worktree 占用计算，任务此时仍为 `pending`；`status.ready` 另包含整体诊断，实际能否认领以 `claim` 的写入检查为准。`claim`、`complete`、`skip` 须传入登记该任务图的 `--delivery`，用法见 CLI 文档。Git commit 本身不解锁依赖，必须成功执行 `complete`；活跃任务状态通过 CLI 修改，不能直接套用示例编辑控制文件。
+`ready` 是查询结果，任务仍为 `pending`；实际认领以 `claim` 的写入检查为准。任务和决策的写入参数见 [CLI 参考](docs/cli.md)。Git commit 本身不解锁依赖，必须成功执行 `complete`；活跃任务状态通过 CLI 修改，不能直接套用示例编辑控制文件。
 
 </details>
 
@@ -267,11 +267,12 @@ Skills 指导 Agent 执行各阶段，模板组织输入和产出，`coordctl` �
 
 ```bash
 CLI_DIR="$(mktemp -d "${TMPDIR:-/tmp}/agent-delivery-kit-cli.XXXXXX")" &&
-go build -o "$CLI_DIR/coordctl" ./cmd/coordctl &&
-"$CLI_DIR/coordctl" summary --project templates/project_template.json
+go -C coordctl build -o "$CLI_DIR/coordctl" . &&
+printf '%s\n' '{"version":1,"name":"smoke-test","tasks":[]}' > "$CLI_DIR/smoke-job.json" &&
+"$CLI_DIR/coordctl" summary --job "$CLI_DIR/smoke-job.json"
 ```
 
-空任务模板的输出为：
+空任务图的输出为：
 
 ```json
 {
@@ -282,7 +283,7 @@ go build -o "$CLI_DIR/coordctl" ./cmd/coordctl &&
 
 构建使用 Go 默认缓存；需要指定缓存位置时，在当前会话设置 `GOCACHE` 为可写的绝对路径。已有配置直接沿用，同一交付的后续构建使用相同配置，不要求创建固定名称或位置的缓存目录。
 
-这一步只检查 CLI 是否可运行。试运行二进制位于 `$CLI_DIR`，用完可删除该临时目录；正式交付使用需求独立的控制目录和二进制。命令、控制文件字段和退出码见 [CLI 文档](docs/cli.md)。
+这一步只检查 CLI 是否可运行。试运行二进制和空任务图位于 `$CLI_DIR`，用完可删除该临时目录；正式交付使用需求独立的控制目录和二进制。命令、控制文件字段和退出码见 [CLI 文档](docs/cli.md)。
 
 Go 代码改动的交接检查见 [AGENTS.md 的测试要求](AGENTS.md#测试)。评审脚本回归使用 Python 3.9+、Git 2.33+ 和 Go，在临时仓库中验证差异重建、目的覆盖及现有 CLI 的授权结果：
 

@@ -1,9 +1,11 @@
-package control
+package delivery_control
 
 import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"example.com/agent_delivery_kit/coordctl/internal/delivery_stage"
 )
 
 // AddTask appends a pending task under the same locks as claim and complete.
@@ -16,7 +18,7 @@ func (s *Store) AddTask(deliveryPath string, data []byte) (string, error) {
 		return "", fmt.Errorf("new task must be pending without owner, result, or resolution")
 	}
 	err := s.withTaskRecords(deliveryPath, func(store *Store, record deliveryRecord) error {
-		if record.Status != "control_ready" && record.Status != "developing" {
+		if !delivery_stage.AllowsTaskWrites(record.Status) {
 			return fmt.Errorf("delivery_stage: delivery is in stage %s", record.Status)
 		}
 		project, err := store.Load()
@@ -27,22 +29,8 @@ func (s *Store) AddTask(deliveryPath string, data []byte) (string, error) {
 		if issues := checkGraph(record.Name, project); len(issues) != 0 {
 			return fmt.Errorf("%s: %s", issues[0].Code, issues[0].Message)
 		}
-		matches := 0
-		for _, repo := range record.Repositories {
-			path := repo.Worktree
-			if path == "" {
-				path = repo.WorktreePath
-			}
-			if sameWorktree(task.Repo, path) {
-				matches++
-			}
-		}
-		if matches != 1 {
-			return fmt.Errorf("task %q must match exactly one registered worktree", task.ID)
-		}
-		root, ok := localGit(task.Repo, "rev-parse", "--show-toplevel")
-		if !ok || !sameWorktree(task.Repo, strings.TrimSuffix(root, "\n")) {
-			return fmt.Errorf("task %q path must be the root of a Git worktree", task.ID)
+		if err := record.checkRegisteredWorktree(task); err != nil {
+			return err
 		}
 		return store.appendTask(task)
 	})
@@ -50,6 +38,27 @@ func (s *Store) AddTask(deliveryPath string, data []byte) (string, error) {
 		return "", err
 	}
 	return task.ID, nil
+}
+
+func (r deliveryRecord) checkRegisteredWorktree(task Task) error {
+	matches := 0
+	for _, repo := range r.Repositories {
+		path := repo.Worktree
+		if path == "" {
+			path = repo.WorktreePath
+		}
+		if sameWorktree(task.Repo, path) {
+			matches++
+		}
+	}
+	if matches != 1 {
+		return fmt.Errorf("task %q must match exactly one registered worktree", task.ID)
+	}
+	root, ok := localGit(task.Repo, "rev-parse", "--show-toplevel")
+	if !ok || !sameWorktree(task.Repo, strings.TrimSuffix(root, "\n")) {
+		return fmt.Errorf("task %q path must be the root of a Git worktree", task.ID)
+	}
+	return nil
 }
 
 // Keep existing graph and task fields, including fields unknown to this CLI.

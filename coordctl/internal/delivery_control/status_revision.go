@@ -1,4 +1,4 @@
-package control
+package delivery_control
 
 import (
 	"bytes"
@@ -22,6 +22,14 @@ type repositoryRecord struct {
 	Worktree       string `json:"worktree"`        // Worktree registered for delivery.
 	WorktreePath   string `json:"worktree_path"`   // Legacy worktree field.
 	DeliveryCommit string `json:"delivery_commit"` // Explicit current revision.
+	Branch         string `json:"branch"`          // Expected checked-out delivery branch.
+	BaseCommit     string `json:"base_commit"`     // Pinned preparation baseline.
+	BaselineCommit string `json:"baseline_commit"` // Legacy baseline field.
+	Role           string `json:"role"`            // Repository scope, if explicitly recorded.
+}
+
+func (r repositoryRecord) carriesDeliveryChanges() bool {
+	return r.Role != "read_only_reference" && r.Role != "external"
 }
 
 // correctionRecord identifies a repair and the evidence needed to consume it.

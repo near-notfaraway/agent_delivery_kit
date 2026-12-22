@@ -1,77 +1,27 @@
-package control
+package delivery_control
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-func writeDesignFixture(t *testing.T, path string, value any) []byte {
-	t.Helper()
-	data, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return data
-}
-
-func fixtureHash(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
-
-// A real document and two distinct evidence files keep the gate tests independent of mocks.
-func designFixture(t *testing.T, dir string) map[string]any {
-	t.Helper()
-	for _, name := range []string{"design.md", "contract.md", "review.md"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	checks := map[string]any{
-		"version": "v1", "author": "designer", "document_sha256": fixtureHash([]byte("design.md")),
-		"items": []any{map[string]any{
-			"id": "contract", "question": "Does the target endpoint accept this request?",
-			"impact": "The planned call depends on it.", "status": "verified",
-			"evidence": []any{map[string]any{"path": "contract.md", "sha256": fixtureHash([]byte("contract.md"))}},
-		}},
-	}
-	sealDesignFixture(t, checks)
-	return map[string]any{
-		"schema_version": 1, "name": "demo", "status": "designing",
-		"documents":     map[string]any{"design": map[string]any{"path": "design.md", "version": "v1", "review_status": "revising"}},
-		"design_checks": checks,
-	}
-}
-
-func sealDesignFixture(t *testing.T, checks map[string]any) {
-	t.Helper()
-	delete(checks, "review")
-	data, err := json.Marshal(checks)
-	if err != nil {
-		t.Fatal(err)
-	}
-	checks["review"] = map[string]any{
-		"reviewer": "independent-reviewer", "at": "2026-12-17T16:00:00+08:00", "result": "passed",
-		"checks_sha256": fixtureHash(data),
-		"evidence":      map[string]any{"path": "review.md", "sha256": fixtureHash([]byte("review.md"))},
-	}
-}
-
 func TestDesignGateRejectsMissingChecksBeforeAdvancement(t *testing.T) {
-	for _, stage := range []string{"awaiting_design_review", "design_confirmed", "preparing_repos", "repos_ready",
-		"preparing_control", "control_ready", "developing", "awaiting_code_review", "releasing", "verifying", "completed"} {
-		t.Run(stage, func(t *testing.T) {
+	for _, edge := range [][2]string{
+		{"designing", "awaiting_design_review"}, {"awaiting_design_review", "design_confirmed"}, {"design_confirmed", "preparing_repos"},
+		{"preparing_repos", "repos_ready"}, {"repos_ready", "preparing_control"}, {"preparing_control", "control_ready"},
+		{"control_ready", "developing"}, {"developing", "verifying"}, {"verifying", "completed"}, {"releasing", "verifying"},
+	} {
+		from, to := edge[0], edge[1]
+		t.Run(from+" to "+to, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "delivery.json")
-			before := writeDesignFixture(t, path, map[string]any{"status": "designing"})
-			err := UpdateDelivery(path, []byte(`{"status":"`+stage+`"}`), fixtureHash(before))
+			before := writeJSONFixture(t, path, map[string]any{"status": from})
+			err := UpdateDelivery(path, []byte(`{"status":"`+to+`"}`), fixtureHash(before))
 			if err == nil || !strings.Contains(err.Error(), "design_checks") {
-				t.Fatalf("missing feasibility evidence allowed %s: %v", stage, err)
+				t.Fatalf("missing feasibility evidence allowed %s: %v", to, err)
 			}
 			after, _ := os.ReadFile(path)
 			if !bytes.Equal(before, after) {
@@ -86,7 +36,7 @@ func TestDesignGateRejectsMissingChecksBeforeAdvancement(t *testing.T) {
 		`{"documents":{"design":{"version":"v1","confirmed_version":"v1"}}}`,
 	} {
 		path := filepath.Join(t.TempDir(), "delivery.json")
-		before := writeDesignFixture(t, path, map[string]any{"status": "designing"})
+		before := writeJSONFixture(t, path, map[string]any{"status": "designing"})
 		if err := UpdateDelivery(path, []byte(patch), fixtureHash(before)); err == nil {
 			t.Fatalf("document status bypassed the gate: %s", patch)
 		}
@@ -127,14 +77,15 @@ func TestUserConfirmedCloseout(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "delivery.json")
-			before := writeDesignFixture(t, path, map[string]any{
+			before := writeJSONFixture(t, path, map[string]any{
 				"status": "blocked", "resume_status": "verifying",
 				"blockers": []any{map[string]any{"id": "contract", "stage": "design", "reason": "No environment evidence"}},
 			})
-			writeDesignFixture(t, filepath.Join(dir, "delivery-report.md"), "Confirmed by user; original checks pending.")
+			writeJSONFixture(t, filepath.Join(dir, "delivery-report.md"), "Confirmed by user; original checks pending.")
 			patch := map[string]any{
 				"status": "completed", "resume_status": nil, "completed_at": "2026-12-18T17:00:00+08:00",
-				"report": "delivery-report.md", "control": map[string]any{"state": "archived"},
+				"history": json.RawMessage(stageHistoryFixture),
+				"report":  "delivery-report.md", "control": map[string]any{"state": "archived"},
 				"completion": map[string]any{
 					"basis": "user_confirmed_requirement_complete", "evidence": "User confirmed the handoff and closeout.",
 					"scope": "Stop local work; integration evidence remains outstanding.",
@@ -196,13 +147,13 @@ func TestDesignGateEvidenceAndIndependentReview(t *testing.T) {
 			checks["items"] = []any{item, item}
 		}},
 		{"changed design", func(t *testing.T, dir string, _ map[string]any, _ map[string]any, _ map[string]any) {
-			writeDesignFixture(t, filepath.Join(dir, "design.md"), "changed")
+			writeJSONFixture(t, filepath.Join(dir, "design.md"), "changed")
 		}},
 		{"changed evidence", func(t *testing.T, dir string, _ map[string]any, _ map[string]any, _ map[string]any) {
-			writeDesignFixture(t, filepath.Join(dir, "contract.md"), "changed")
+			writeJSONFixture(t, filepath.Join(dir, "contract.md"), "changed")
 		}},
 		{"changed review evidence", func(t *testing.T, dir string, _ map[string]any, _ map[string]any, _ map[string]any) {
-			writeDesignFixture(t, filepath.Join(dir, "review.md"), "changed")
+			writeJSONFixture(t, filepath.Join(dir, "review.md"), "changed")
 		}},
 		{"changed version", func(_ *testing.T, _ string, record map[string]any, _ map[string]any, _ map[string]any) {
 			record["documents"].(map[string]any)["design"].(map[string]any)["version"] = "v2"
@@ -221,12 +172,12 @@ func TestDesignGateEvidenceAndIndependentReview(t *testing.T) {
 		}},
 		{"outside evidence", func(t *testing.T, _ string, _ map[string]any, _ map[string]any, item map[string]any) {
 			file := filepath.Join(t.TempDir(), "outside.md")
-			writeDesignFixture(t, file, "outside")
+			writeJSONFixture(t, file, "outside")
 			item["evidence"] = []any{map[string]any{"path": file, "sha256": fixtureHash([]byte(`"outside"`))}}
 		}},
 		{"escaping symlink", func(t *testing.T, dir string, _ map[string]any, _ map[string]any, item map[string]any) {
 			file := filepath.Join(t.TempDir(), "outside.md")
-			writeDesignFixture(t, file, "outside")
+			writeJSONFixture(t, file, "outside")
 			if err := os.Symlink(file, filepath.Join(dir, "link.md")); err != nil {
 				t.Fatal(err)
 			}
@@ -248,8 +199,8 @@ func TestDesignGateEvidenceAndIndependentReview(t *testing.T) {
 				sealDesignFixture(t, checks)
 			}
 			path := filepath.Join(dir, "delivery.json")
-			before := writeDesignFixture(t, path, record)
-			err := UpdateDelivery(path, []byte(`{"status":"awaiting_design_review"}`), fixtureHash(before))
+			before := writeJSONFixture(t, path, record)
+			err := UpdateDelivery(path, []byte(`{"status":"awaiting_design_review","history":`+stageHistoryFixture+`}`), fixtureHash(before))
 			if (err == nil) != (tc.name == "valid") {
 				t.Fatalf("gate returned %v", err)
 			}
@@ -270,8 +221,8 @@ func TestDesignGateEmptyChecklistNeedsCoverageReview(t *testing.T) {
 	checks["items"] = []any{}
 	sealDesignFixture(t, checks)
 	path := filepath.Join(dir, "delivery.json")
-	before := writeDesignFixture(t, path, record)
-	if err := UpdateDelivery(path, []byte(`{"status":"awaiting_design_review"}`), fixtureHash(before)); err != nil {
+	before := writeJSONFixture(t, path, record)
+	if err := UpdateDelivery(path, []byte(`{"status":"awaiting_design_review","history":`+stageHistoryFixture+`}`), fixtureHash(before)); err != nil {
 		t.Fatal(err)
 	}
 	before, _ = os.ReadFile(path)
@@ -283,8 +234,8 @@ func TestDesignGateEmptyChecklistNeedsCoverageReview(t *testing.T) {
 func TestDesignGateTaskWritesRejectLegacyMissingChecks(t *testing.T) {
 	dir := t.TempDir()
 	path, project := filepath.Join(dir, "delivery.json"), filepath.Join(dir, "project.json")
-	writeDesignFixture(t, path, map[string]any{"name": "demo", "status": "developing", "control": map[string]string{"project": project}})
-	before := writeDesignFixture(t, project, Project{Version: 1, Name: "demo", Tasks: []Task{{ID: "T1", Repo: dir, Status: "pending"}}})
+	writeJSONFixture(t, path, map[string]any{"name": "demo", "status": "developing", "control": map[string]string{"project": project}})
+	before := writeJSONFixture(t, project, Project{Version: 1, Name: "demo", Tasks: []Task{{ID: "T1", Repo: dir, Status: "pending"}}})
 	if err := NewStore(project).Claim("T1", "writer", path); err == nil || !strings.Contains(err.Error(), "design_checks") {
 		t.Fatalf("legacy task bypassed gate: %v", err)
 	}
@@ -302,7 +253,7 @@ func TestDesignGateRelativeDeliveryAcceptsInternalAbsoluteEvidence(t *testing.T)
 	item["evidence"] = []any{map[string]any{"path": filepath.Join(dir, "contract.md"), "sha256": fixtureHash([]byte("contract.md"))}}
 	sealDesignFixture(t, checks)
 	path := filepath.Join(dir, "delivery.json")
-	before := writeDesignFixture(t, path, record)
+	before := writeJSONFixture(t, path, record)
 	cwd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -315,7 +266,7 @@ func TestDesignGateRelativeDeliveryAcceptsInternalAbsoluteEvidence(t *testing.T)
 	if err != nil || len(status.DesignCheckIssues) != 0 {
 		t.Fatalf("relative status rejected internal evidence: %+v (%v)", status.DesignCheckIssues, err)
 	}
-	if err := UpdateDelivery(relative, []byte(`{"status":"awaiting_design_review"}`), fixtureHash(before)); err != nil {
+	if err := UpdateDelivery(relative, []byte(`{"status":"awaiting_design_review","history":`+stageHistoryFixture+`}`), fixtureHash(before)); err != nil {
 		t.Fatalf("relative update rejected internal evidence: %v", err)
 	}
 }
@@ -331,7 +282,7 @@ func TestDesignGateExplicitDeferralAndKnownBlockers(t *testing.T) {
 			approval := map[string]any{"id": "A1", "stage": "design", "version": "v1", "reviewer": "user",
 				"at": "2026-12-17T16:00:00+08:00", "evidence": "User explicitly deferred contract for v1.",
 				"design_check_ids": []string{"contract"}}
-			record["approvals"] = []any{approval}
+			record["approvals"] = append(confirmFixtureDocuments(record), approval)
 			record["blockers"] = []any{map[string]any{"id": "contract", "stage": "design", "reason": "unverified"}}
 			switch name {
 			case "generic":
@@ -348,8 +299,9 @@ func TestDesignGateExplicitDeferralAndKnownBlockers(t *testing.T) {
 			}
 			sealDesignFixture(t, checks)
 			path := filepath.Join(dir, "delivery.json")
-			before := writeDesignFixture(t, path, record)
-			err := UpdateDelivery(path, []byte(`{"status":"design_confirmed"}`), fixtureHash(before))
+			record["status"] = "awaiting_design_review"
+			before := writeJSONFixture(t, path, record)
+			err := UpdateDelivery(path, []byte(`{"status":"design_confirmed","history":`+stageHistoryFixture+`}`), fixtureHash(before))
 			if (err == nil) != (name == "explicit") {
 				t.Fatalf("gate returned %v", err)
 			}
@@ -359,8 +311,8 @@ func TestDesignGateExplicitDeferralAndKnownBlockers(t *testing.T) {
 
 func TestDesignGateMaintenanceAndRollback(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "delivery.json")
-	before := writeDesignFixture(t, path, map[string]any{"status": "developing"})
-	for _, patch := range []string{`{"cleanup":{"result":"removed"}}`, `{"status":"designing","documents":{"design":{"review_status":"revising"}}}`} {
+	before := writeJSONFixture(t, path, map[string]any{"status": "developing"})
+	for _, patch := range []string{`{"cleanup":{"result":"removed"}}`, `{"status":"designing","documents":{"design":{"review_status":"revising"}},"history":` + stageHistoryFixture + `}`} {
 		if err := UpdateDelivery(path, []byte(patch), fixtureHash(before)); err != nil {
 			t.Fatal(err)
 		}
@@ -370,7 +322,7 @@ func TestDesignGateMaintenanceAndRollback(t *testing.T) {
 	record := designFixture(t, dir)
 	record["status"] = "developing"
 	path = filepath.Join(dir, "delivery.json")
-	before = writeDesignFixture(t, path, record)
+	before = writeJSONFixture(t, path, record)
 	for _, patch := range []string{
 		`{"design_checks":null}`, `{"documents":{"design":{"version":"v2"}}}`,
 		`{"design_checks":{"items":[]}}`,
@@ -390,14 +342,14 @@ func TestDesignGateTaskWritesRecheckEvidence(t *testing.T) {
 			record["status"] = "developing"
 			record["control"] = map[string]any{"project": "project.json"}
 			path := filepath.Join(dir, "delivery.json")
-			writeDesignFixture(t, path, record)
+			writeJSONFixture(t, path, record)
 			state := "pending"
 			if action == "complete" {
 				state = "claimed"
 			}
 			project := filepath.Join(dir, "project.json")
-			before := writeDesignFixture(t, project, Project{Version: 1, Name: "demo", Tasks: []Task{{ID: "T1", Repo: dir, Status: state, Owner: "writer"}}})
-			writeDesignFixture(t, filepath.Join(dir, "contract.md"), "changed")
+			before := writeJSONFixture(t, project, Project{Version: 1, Name: "demo", Tasks: []Task{{ID: "T1", Repo: dir, Status: state, Owner: "writer"}}})
+			writeJSONFixture(t, filepath.Join(dir, "contract.md"), "changed")
 			store := NewStore(project)
 			var err error
 			switch action {
@@ -437,7 +389,7 @@ func TestDesignGateEquivalentDocumentReview(t *testing.T) {
 			record["status"] = "developing"
 			record["control"] = map[string]string{"project": "project.json"}
 			project := filepath.Join(dir, "project.json")
-			writeDesignFixture(t, project, Project{Version: 1, Name: "demo",
+			writeJSONFixture(t, project, Project{Version: 1, Name: "demo",
 				Tasks: []Task{{ID: "T1", Repo: dir, Status: "pending"}}})
 			checks := record["design_checks"].(map[string]any)
 			if name == "missing baseline" {
@@ -446,12 +398,12 @@ func TestDesignGateEquivalentDocumentReview(t *testing.T) {
 			}
 			originalReview, _ := json.Marshal(checks["review"])
 			path := filepath.Join(dir, "delivery.json")
-			before := writeDesignFixture(t, path, record)
+			before := writeJSONFixture(t, path, record)
 			current := []byte("design.md\n\n")
 			if err := os.WriteFile(filepath.Join(dir, "design.md"), current, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			report := writeDesignFixture(t, filepath.Join(dir, "equivalent.md"), "Only blank lines changed.")
+			report := writeJSONFixture(t, filepath.Join(dir, "equivalent.md"), "Only blank lines changed.")
 			review := map[string]any{
 				"document_sha256": fixtureHash(current), "checks_sha256": checks["review"].(map[string]any)["checks_sha256"],
 				"reviewer": "independent-editor", "at": "2026-12-17T17:00:00+08:00", "result": "equivalent",
@@ -476,9 +428,9 @@ func TestDesignGateEquivalentDocumentReview(t *testing.T) {
 				item["impact"] = "Changed technical conclusion."
 				patch["design_checks"].(map[string]any)["items"] = checks["items"]
 			case "changed evidence":
-				writeDesignFixture(t, filepath.Join(dir, "contract.md"), "Changed contract.")
+				writeJSONFixture(t, filepath.Join(dir, "contract.md"), "Changed contract.")
 			case "changed report":
-				writeDesignFixture(t, filepath.Join(dir, "equivalent.md"), "Changed report.")
+				writeJSONFixture(t, filepath.Join(dir, "equivalent.md"), "Changed report.")
 			case "wrong result":
 				review["result"] = "passed"
 			}
@@ -511,7 +463,7 @@ func TestDesignGateEquivalentDocumentReview(t *testing.T) {
 			if err := NewStore(project).Claim("T1", "writer", path); err != nil {
 				t.Fatalf("equivalent edit blocked task writes: %v", err)
 			}
-			writeDesignFixture(t, filepath.Join(dir, "design.md"), "A later unreviewed edit.")
+			writeJSONFixture(t, filepath.Join(dir, "design.md"), "A later unreviewed edit.")
 			status, err = ReadDeliveryStatus(path, "")
 			if err != nil || len(status.DesignCheckIssues) == 0 {
 				t.Fatalf("later edit reused old equivalence: %+v (%v)", status, err)
@@ -529,7 +481,7 @@ func TestDesignGateRecordsSafetyChangesWithoutGlobalRollback(t *testing.T) {
 			record["status"] = "developing"
 			record["control"] = map[string]string{"project": "project.json"}
 			project := filepath.Join(dir, "project.json")
-			writeDesignFixture(t, project, Project{Version: 1, Name: "demo", Tasks: []Task{
+			writeJSONFixture(t, project, Project{Version: 1, Name: "demo", Tasks: []Task{
 				{ID: "T1", Repo: dir, Status: "pending"},
 				{ID: "T2", Repo: t.TempDir(), Status: "pending"},
 			}})
@@ -567,15 +519,16 @@ func TestDesignGateRecordsSafetyChangesWithoutGlobalRollback(t *testing.T) {
 				delete(blocker, "task_ids")
 			case "blocked":
 				patch["status"], patch["resume_status"] = "blocked", "developing"
+				patch["history"] = json.RawMessage(stageHistoryFixture)
 			case "advance":
 				patch["status"] = "verifying"
 			case "confirm":
 				patch["documents"] = map[string]any{"design": map[string]string{"confirmed_version": "v1"}}
 			}
 			path := filepath.Join(dir, "delivery.json")
-			before := writeDesignFixture(t, path, record)
+			before := writeJSONFixture(t, path, record)
 			if name == "global review invalid" {
-				writeDesignFixture(t, filepath.Join(dir, "review.md"), "Changed original review.")
+				writeJSONFixture(t, filepath.Join(dir, "review.md"), "Changed original review.")
 			}
 			encoded, _ := json.Marshal(patch)
 			err := UpdateDelivery(path, encoded, fixtureHash(before))

@@ -1,4 +1,4 @@
-package control
+package delivery_control
 
 import (
 	"bytes"
@@ -265,49 +265,6 @@ func (r deliveryRecord) taskBlockerIssues(taskID string) []statusIssue {
 	return issues
 }
 
-func protectedDesignStage(stage string) bool {
-	return slices.Contains([]string{"awaiting_design_review", "design_confirmed", "preparing_repos", "repos_ready",
-		"preparing_control", "control_ready", "developing", "awaiting_code_review", "releasing", "verifying", "completed"}, stage)
-}
-
-func (r deliveryRecord) protectedDesign() bool {
-	return protectedDesignStage(r.Status) || (r.Status == "blocked" && protectedDesignStage(r.ResumeStatus)) ||
-		slices.Contains([]string{"awaiting_review", "awaiting_confirmation", "confirmed"}, r.Documents["design"].ReviewStatus)
-}
-
-// Safety facts may invalidate readiness; advancement and protected design edits still require it.
-func validateDesignUpdate(path string, before []byte, fields, changes map[string]json.RawMessage) error {
-	data, err := json.Marshal(fields)
-	if err != nil {
-		return err
-	}
-	var next, previous deliveryRecord
-	if err := json.Unmarshal(data, &next); err != nil {
-		return fmt.Errorf("invalid delivery record: %w", err)
-	}
-	if len(before) != 0 {
-		if err := json.Unmarshal(before, &previous); err != nil {
-			return err
-		}
-	}
-	doc, oldDoc := next.Documents["design"], previous.Documents["design"]
-	_, checksChanged := changes["design_checks"]
-	designChanged := checksChanged || doc != oldDoc
-	advancing := next.Status != previous.Status && protectedDesignStage(next.Status)
-	creatingProtected := len(before) == 0 && next.protectedDesign()
-	newConfirmation := doc.Version != "" && doc.ConfirmedVersion == doc.Version &&
-		(doc.ConfirmedVersion != oldDoc.ConfirmedVersion || doc.Version != oldDoc.Version)
-	if !creatingProtected && !advancing && !newConfirmation && !(designChanged && next.protectedDesign()) {
-		return nil
-	}
-	if advancing && previous.Status != "" && next.Status == "completed" && next.ResumeStatus == "" &&
-		!designChanged && !newConfirmation && userConfirmedCloseout(path, data) {
-		return nil
-	}
-	_, issues := next.designReadiness(path)
-	return designReadinessError(issues)
-}
-
 // User confirmation can close an existing delivery without certifying its design checks.
 func userConfirmedCloseout(path string, data []byte) bool {
 	var record struct {
@@ -324,15 +281,21 @@ func userConfirmedCloseout(path string, data []byte) bool {
 	}
 	if json.Unmarshal(data, &record) != nil || record.Control.State != "archived" ||
 		record.Completion.Basis != "user_confirmed_requirement_complete" ||
-		strings.TrimSpace(record.Completion.Evidence) == "" || strings.TrimSpace(record.Completion.Scope) == "" ||
-		strings.TrimSpace(record.Report) == "" {
+		strings.TrimSpace(record.Completion.Evidence) == "" || strings.TrimSpace(record.Completion.Scope) == "" {
 		return false
 	}
 	if _, err := time.Parse(time.RFC3339, record.CompletedAt); err != nil {
 		return false
 	}
+	return hasDeliveryReport(path, record.Report)
+}
+
+func hasDeliveryReport(path, reportPath string) bool {
+	if strings.TrimSpace(reportPath) == "" {
+		return false
+	}
 	dir := filepath.Dir(path)
-	report, err := filepath.EvalSymlinks(relativeTo(dir, record.Report))
+	report, err := filepath.EvalSymlinks(relativeTo(dir, reportPath))
 	if err != nil {
 		return false
 	}

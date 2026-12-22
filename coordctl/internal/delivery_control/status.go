@@ -1,4 +1,4 @@
-package control
+package delivery_control
 
 import (
 	"encoding/json"
@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
+
+	"example.com/agent_delivery_kit/coordctl/internal/delivery_stage"
 )
 
 // DeliveryStatus is a read-only view of the recorded delivery and task graph.
@@ -15,7 +18,8 @@ type DeliveryStatus struct {
 	Name               string           `json:"name"`                           // Delivery identity.
 	Stage              string           `json:"stage"`                          // Recorded delivery phase.
 	ResumeStage        string           `json:"resume_stage,omitempty"`         // Recorded phase to resume.
-	Project            string           `json:"project,omitempty"`              // Task graph path, when present or configured.
+	Job                string           `json:"job,omitempty"`                  // Task graph path, when present or configured.
+	Project            string           `json:"project,omitempty"`              // Legacy alias for Job.
 	Ready              []string         `json:"ready"`                          // Pending tasks with no detected blockers.
 	Tasks              []taskStatus     `json:"tasks"`                          // Task states and scheduling reasons.
 	Blockers           []blockerRecord  `json:"blockers"`                       // Unresolved recorded blockers.
@@ -45,8 +49,17 @@ type deliveryRecord struct {
 
 // controlLocation locates task control files.
 type controlLocation struct {
+	State     string `json:"state,omitempty"`
 	Directory string `json:"directory"` // Directory containing project.json.
-	Project   string `json:"project"`   // Explicit graph path.
+	Job       string `json:"job"`       // Explicit task graph path.
+	Project   string `json:"project"`   // Legacy explicit task graph path.
+}
+
+func (c controlLocation) jobPath() string {
+	if c.Job != "" {
+		return c.Job
+	}
+	return c.Project
 }
 
 // documentStatus exposes recorded review information without inferring approval.
@@ -71,18 +84,22 @@ type blockerRecord struct {
 
 // approvalRecord identifies the evidence and scope of a recorded approval.
 type approvalRecord struct {
-	ID             string          `json:"id"`               // Stable approval reference.
-	Stage          string          `json:"stage"`            // Approval stage.
-	Version        string          `json:"version"`          // Approved document version.
-	DesignCheckIDs []string        `json:"design_check_ids"` // Explicitly deferred feasibility checks.
-	DecisionID     string          `json:"decision_id"`      // Decision covered by the approval.
-	CorrectionID   string          `json:"correction_id"`    // Correction covered by the approval.
-	Reviewer       string          `json:"reviewer"`         // Recorded reviewer.
-	At             string          `json:"at"`               // Evidence timestamp.
-	Evidence       json.RawMessage `json:"evidence"`         // Legacy records use strings or lists.
-	Status         string          `json:"status"`           // Recorded validity state.
-	SupersededAt   string          `json:"superseded_at"`    // Time approval stopped applying.
-	SupersededBy   string          `json:"superseded_by"`    // Replacement approval.
+	ID                 string          `json:"id"`                  // Stable approval reference.
+	Stage              string          `json:"stage"`               // Approval stage.
+	Version            string          `json:"version"`             // Approved document version.
+	RequirementVersion string          `json:"requirement_version"` // Requirement basis of a design approval.
+	ValidationRound    string          `json:"validation_round"`    // Round covered by a final approval.
+	Commits            json.RawMessage `json:"commits"`             // Historical approvals may use other shapes.
+	DesignCheckIDs     []string        `json:"design_check_ids"`    // Explicitly deferred feasibility checks.
+	DecisionID         string          `json:"decision_id"`         // Decision covered by the approval.
+	CorrectionID       string          `json:"correction_id"`       // Correction covered by the approval.
+	TaskIDs            []string        `json:"task_ids"`            // Tasks covered by a scoped approval.
+	Reviewer           string          `json:"reviewer"`            // Recorded reviewer.
+	At                 string          `json:"at"`                  // Evidence timestamp.
+	Evidence           json.RawMessage `json:"evidence"`            // Legacy records use strings or lists.
+	Status             string          `json:"status"`              // Recorded validity state.
+	SupersededAt       string          `json:"superseded_at"`       // Time approval stopped applying.
+	SupersededBy       string          `json:"superseded_by"`       // Replacement approval.
 }
 
 // usable checks whether the record can be referenced, without authenticating it.
@@ -90,6 +107,12 @@ func (a approvalRecord) usable() bool {
 	return a.Reviewer != "" && a.At != "" && hasEvidence(a.Evidence) &&
 		a.SupersededAt == "" && a.SupersededBy == "" && !inactiveRecord(a.Status) &&
 		!slices.Contains([]string{"pending", "awaiting_review", "awaiting_approval", "awaiting_confirmation"}, a.Status)
+}
+
+func (a approvalRecord) wholeStageApproval(stage string) bool {
+	_, err := time.Parse(time.RFC3339, a.At)
+	return a.Stage == stage && a.DecisionID == "" && a.CorrectionID == "" &&
+		len(a.TaskIDs) == 0 && len(a.DesignCheckIDs) == 0 && strings.TrimSpace(a.Reviewer) != "" && err == nil && a.usable()
 }
 
 // taskStatus shows each task and the conditions that currently prevent dispatch.
@@ -147,15 +170,15 @@ func ReadDeliveryStatus(deliveryPath, projectPath string) (DeliveryStatus, error
 	project, err := store.Load()
 	if errors.Is(err, os.ErrNotExist) {
 		if required {
-			status.Project = projectPath
-			status.GraphIssues = append(status.GraphIssues, statusIssue{"missing_project", "locate the recorded task graph or supply --project: " + projectPath})
+			status.Job, status.Project = projectPath, projectPath
+			status.GraphIssues = append(status.GraphIssues, statusIssue{"missing_project", "locate the recorded task graph or supply --job: " + projectPath})
 		}
 		return status, nil
 	}
 	if err != nil {
 		return DeliveryStatus{}, fmt.Errorf("load task graph %s: %w", projectPath, err)
 	}
-	status.Project = projectPath
+	status.Job, status.Project = projectPath, projectPath
 	status.GraphIssues = checkGraph(record.Name, project)
 	if len(status.GraphIssues) != 0 {
 		return status, nil
@@ -175,14 +198,13 @@ func locateProject(deliveryPath, override string, record deliveryRecord) (string
 		return override, true
 	}
 	dir := filepath.Dir(deliveryPath)
-	if record.Control.Project != "" {
-		return relativeTo(dir, record.Control.Project), true
+	if job := record.Control.jobPath(); job != "" {
+		return relativeTo(dir, job), true
 	}
 	if record.Control.Directory != "" {
 		return filepath.Join(relativeTo(dir, record.Control.Directory), "project.json"), true
 	}
-	expected := slices.Contains([]string{"control_ready", "developing", "verifying", "completed"}, record.Status) ||
-		(record.Status == "blocked" && slices.Contains([]string{"control_ready", "developing", "verifying"}, record.ResumeStatus))
+	expected := delivery_stage.ExpectsTaskGraph(record.Status, record.ResumeStatus)
 	return filepath.Join(dir, "control", "project.json"), expected
 }
 
@@ -208,10 +230,10 @@ func readJSONFile(path string, value any) error {
 func checkGraph(name string, project *Project) []statusIssue {
 	issues := []statusIssue{}
 	if project.Version != 1 {
-		issues = append(issues, statusIssue{"unsupported_project_version", fmt.Sprintf("expected project version 1, got %d", project.Version)})
+		issues = append(issues, statusIssue{"unsupported_project_version", fmt.Sprintf("expected task graph version 1, got %d", project.Version)})
 	}
 	if name != "" && project.Name != name {
-		issues = append(issues, statusIssue{"delivery_name_mismatch", fmt.Sprintf("project %q does not match delivery %q", project.Name, name)})
+		issues = append(issues, statusIssue{"delivery_name_mismatch", fmt.Sprintf("task graph %q does not match delivery %q", project.Name, name)})
 	}
 	tasks := make(map[string]Task, len(project.Tasks))
 	for _, task := range project.Tasks {

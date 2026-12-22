@@ -106,12 +106,13 @@ def check_scope(args):
                 isinstance(status.get(field), list) for field in ("graph_issues", "tasks", "pending_decisions")
             ):
                 raise ValueError("coordctl status does not provide the required approval diagnostics")
-            if status.get("graph_issues") or not has_text(status.get("project")):
+            job_path = status.get("job", status.get("project"))
+            if status.get("graph_issues") or not has_text(job_path):
                 raise ValueError("coordctl status reports an unavailable or invalid task graph")
             task = next((task for task in status.get("tasks", []) if task.get("id") == args.task), None)
             if task is None or Path(task["worktree"]).resolve() != Path(manifest["repo"]).resolve():
                 raise ValueError("task does not register the candidate repository")
-            log = Path(status["project"]).resolve().parent / "decisions.jsonl"
+            log = Path(job_path).resolve().parent / "decisions.jsonl"
             decisions = [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
             approval_view = status, decisions
         status, decisions = approval_view

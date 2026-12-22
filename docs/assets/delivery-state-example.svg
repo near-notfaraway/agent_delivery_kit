@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="385" viewBox="0 0 1120 385" role="img" aria-labelledby="delivery-state-example-title delivery-state-example-desc">
+  <title id="delivery-state-example-title">整体交付状态机：验收阻塞与返工示例</title>
+  <desc id="delivery-state-example-desc">验收环境不可用时进入 blocked，环境恢复后回到 verifying；复测发现缺陷时返回开发，修复后重新验收，全部条件满足才结项。</desc>
+  <defs>
+    <marker id="advance" viewBox="0 0 9 9" refX="8" refY="4.5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M1 1 L8 4.5 L1 8" fill="none" stroke="#475569" stroke-linejoin="round"/>
+    </marker>
+    <marker id="exception" viewBox="0 0 9 9" refX="8" refY="4.5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M1 1 L8 4.5 L1 8" fill="none" stroke="#1d4ed8" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <rect width="1120" height="385" rx="10" fill="#f8fafc"/>
+  <g font-family="system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif" fill="#0f172a">
+    <text x="28" y="43" font-size="28" font-weight="650">例子：验收环境中断，恢复后发现缺陷</text>
+    <text x="28" y="74" font-size="17" fill="#475569">环境恢复回到原验收阶段；发现缺陷才走返工路径。</text>
+    <g fill="none" stroke="#475569" stroke-width="1.7" marker-end="url(#advance)">
+      <path d="M253 170 H451"/><path d="M667 170 H865"/>
+    </g>
+    <g fill="none" stroke="#1d4ed8" stroke-width="1.7" marker-end="url(#exception)">
+      <path d="M454 205 H254"/><path d="M516 233 V288"/><path d="M604 289 V234"/>
+    </g>
+    <g font-size="17" text-anchor="middle">
+      <text x="352" y="157" fill="#475569">任务结束，进入验收</text>
+      <text x="766" y="157" fill="#475569">满足正常结项条件</text>
+      <text x="353" y="229" fill="#1d4ed8">发现缺陷，退回返工</text>
+      <text x="498" y="252" text-anchor="end" fill="#1d4ed8"><tspan x="498">环境故障</tspan><tspan x="498" dy="22">验收无法继续</tspan></text>
+      <text x="623" y="252" text-anchor="start" fill="#1d4ed8"><tspan x="623">环境恢复</tspan><tspan x="623" dy="22">回到验收并清除恢复目标</tspan></text>
+    </g>
+    <g stroke="#cbd5e1" fill="#fff">
+      <rect x="42" y="144" width="206" height="84" rx="8"/>
+      <rect x="457" y="144" width="206" height="84" rx="8"/>
+      <rect x="872" y="144" width="206" height="84" rx="8"/>
+    </g>
+    <rect x="389" y="293" width="342" height="65" rx="8" fill="#eff6ff" stroke="#2563eb"/>
+    <g text-anchor="middle">
+      <g font-size="21" font-weight="650"><text x="145" y="180">开发</text><text x="560" y="180">验收</text><text x="975" y="180">结项</text><text x="560" y="319">整体验收受阻</text></g>
+      <g font-family="ui-monospace, Menlo, Consolas, monospace" font-size="14" fill="#475569"><text x="145" y="205">developing</text><text x="560" y="205">verifying</text><text x="975" y="205">completed</text><text x="560" y="343">blocked · resume_status: verifying</text></g>
+    </g>
+  </g>
+</svg>

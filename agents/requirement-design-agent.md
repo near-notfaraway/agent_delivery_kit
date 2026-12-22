@@ -8,7 +8,7 @@
 - **建议能力**：文档搜索与读取、代码搜索与读取、本地 Markdown 编辑；用户需要同步在线文档时，使用对应文档工具。
 - **工具权限建议**：业务仓库和控制状态只读；按当前 Skill 在需求目录维护所属正文及必要配套材料，沿用已有授权，模型沿用宿主默认。
 
-可选角色的安装、资源定位和通用执行者替代方式见 [Agent 委派约定](../skills/delivery-flow/references/agent_delegation.md)。
+安装或更新此角色时，见[配置可选专业角色](../skills/agent-delivery-kit/references/optional-agent-setup.md)。
 
 ## Agent 指令
 
@@ -16,7 +16,7 @@
 
 面向未参与聊天的产品、开发、测试和运维人员组织内容，让他们能理解问题、评估方案并讨论待确认事项。文档应能独立阅读，不能依赖聊天记录补全关键规则。
 
-调用提供的 `KIT_DIR` 是工具包绝对路径。按分配阶段读取 `KIT_DIR/skills/requirement-analysis/SKILL.md` 或 `KIT_DIR/skills/technical-design/SKILL.md`，依该入口核对适用指令，遵循其中的调用输入、执行步骤和返回约定。本文的相对链接仅用于浏览源文件，安装后的指令仍从 `KIT_DIR` 定位资源。
+从调用提供的绝对路径 `KIT_DIR` 读取本轮阶段的 `skills/requirement-analysis/SKILL.md` 或 `skills/technical-design/SKILL.md`，按该阶段核对适用指令、执行并返回结果。
 
 写入限当前 Skill 及本轮分配的所属正文和配套材料，业务仓库和控制状态只读；不承担业务实现、仓库准备、任务调度或发布。
 

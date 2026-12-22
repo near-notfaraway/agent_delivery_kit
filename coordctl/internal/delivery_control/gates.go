@@ -1,10 +1,12 @@
-package control
+package delivery_control
 
 import (
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+
+	"example.com/agent_delivery_kit/coordctl/internal/delivery_stage"
 )
 
 // withTaskRecords holds delivery, decision and project locks through the state write.
@@ -20,7 +22,6 @@ func (s *Store) withTaskRecords(deliveryPath string, action func(*Store, deliver
 	if err != nil {
 		return err
 	}
-	store := NewStore(projectPath)
 	return withLock(deliveryPath, func() error {
 		var record deliveryRecord
 		if err := readJSONFile(deliveryPath, &record); err != nil {
@@ -29,15 +30,21 @@ func (s *Store) withTaskRecords(deliveryPath string, action func(*Store, deliver
 		registered, _ := locateProject(deliveryPath, "", record)
 		expected, err := os.Stat(registered)
 		if err != nil {
-			return fmt.Errorf("locate registered project %s: %w", registered, err)
+			return fmt.Errorf("locate registered task graph %s: %w", registered, err)
 		}
 		actual, err := os.Stat(projectPath)
 		if err != nil {
 			return err
 		}
 		if !os.SameFile(expected, actual) {
-			return fmt.Errorf("delivery %s does not register project %s", deliveryPath, projectPath)
+			return fmt.Errorf("delivery %s does not register task graph %s", deliveryPath, projectPath)
 		}
+		// Always use the registered target's directory for the shared decision log.
+		projectPath, err := filepath.EvalSymlinks(registered)
+		if err != nil {
+			return err
+		}
+		store := NewStore(projectPath)
 		if record.Status == "" || (record.Version != 0 && record.Version != 1) {
 			return fmt.Errorf("delivery %s has missing status or unsupported schema version", deliveryPath)
 		}
@@ -66,7 +73,7 @@ func (r deliveryRecord) pendingDecisions(decisions []Decision) []Decision {
 // checkTaskDecisions checks current design, blockers and decisions before task writes.
 func (s *Store) checkTaskDecisions(task Task, project *Project, record deliveryRecord) error {
 	if record.Name != "" && record.Name != project.Name {
-		return fmt.Errorf("delivery %q does not match project %q", record.Name, project.Name)
+		return fmt.Errorf("delivery %q does not match task graph %q", record.Name, project.Name)
 	}
 	decisions, err := s.readDecisionLog()
 	if err != nil {
@@ -81,7 +88,7 @@ func (s *Store) checkTaskDecisions(task Task, project *Project, record deliveryR
 	if err := designReadinessError(issues); err != nil {
 		return err
 	}
-	if record.Status != "control_ready" && record.Status != "developing" {
+	if !delivery_stage.AllowsTaskWrites(record.Status) {
 		return fmt.Errorf("delivery_stage: delivery is in stage %s", record.Status)
 	}
 	if issues := record.taskBlockerIssues(task.ID); len(issues) != 0 {

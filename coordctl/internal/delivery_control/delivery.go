@@ -1,4 +1,4 @@
-package control
+package delivery_control
 
 import (
 	"bytes"
@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -214,17 +215,44 @@ func UpdateDelivery(path string, patch []byte, expectedSHA256 string) error {
 		if err == nil && fmt.Sprintf("%x", sha256.Sum256(data)) != expectedSHA256 {
 			return fmt.Errorf("delivery %s changed; reread and merge before updating", path)
 		}
-		before := data
-		record := make(map[string]json.RawMessage)
+		old := make(map[string]json.RawMessage)
 		if err == nil {
-			if err := json.Unmarshal(data, &record); err != nil || record == nil {
+			if err := json.Unmarshal(data, &old); err != nil || old == nil {
 				return fmt.Errorf("delivery %s must contain a JSON object", path)
+			}
+		}
+		creating := expectedSHA256 == "absent"
+		record := maps.Clone(old)
+		if creating {
+			record = map[string]json.RawMessage{
+				"schema_version": json.RawMessage(`1`),
+				"status":         json.RawMessage(`"init"`),
+				"documents": json.RawMessage(`{
+					"requirement":{"path":"requirement.md","review_status":"not_started"},
+					"design":{"path":"design.md","review_status":"not_started"}
+				}`),
 			}
 		}
 		if err := mergeDeliveryFields(record, changes); err != nil {
 			return err
 		}
-		if err := validateDesignUpdate(path, before, record, changes); err != nil {
+		proposed, err := json.Marshal(record)
+		if err != nil {
+			return err
+		}
+		var previous, next deliveryRecord
+		if len(data) != 0 {
+			if err := json.Unmarshal(data, &previous); err != nil {
+				return fmt.Errorf("invalid existing delivery record: %w", err)
+			}
+		}
+		if err := json.Unmarshal(proposed, &next); err != nil {
+			return fmt.Errorf("invalid delivery record: %w", err)
+		}
+		if err := applyDeliveryStage(path, previous, next, creating, changes, record, proposed); err != nil {
+			return err
+		}
+		if err := writeStageHistory(previous, next, old, record, creating); err != nil {
 			return err
 		}
 		data, err = json.MarshalIndent(record, "", "  ")

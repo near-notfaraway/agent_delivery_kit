@@ -9,26 +9,26 @@
 ## 代码结构
 
 ```text
-cmd/coordctl/      命令入口和 CLI 测试
-internal/control/  任务状态、依赖判断、文件锁和持久化
-skills/            安装入口、交付流程、阶段指令和模板
-skills/_shared/    跨阶段共享参考及评审证据脚本
-agents/            可选专业角色的提示词
-templates/         CLI 任务图模板
-docs/              CLI 参考和 README 配图
+coordctl/                            Go 模块、命令入口和 CLI 测试
+coordctl/internal/delivery_control/  交付记录、任务图、证据检查、文件锁和持久化
+coordctl/internal/delivery_stage/    整体交付阶段、跳转规则和门禁编排
+skills/                     安装入口、交付流程、阶段指令和模板
+skills/_shared/             跨阶段共享参考及评审证据脚本
+agents/                     可选专业角色的提示词
+docs/                       CLI 参考和 README 配图
 ```
 
 ## 按改动定位入口
 
-- 改命令、参数、输出或退出码：从 [`cmd/coordctl/main.go`](cmd/coordctl/main.go) 的 `run` 入手，同时检查 [`main_test.go`](cmd/coordctl/main_test.go) 和 [CLI 参考](docs/cli.md)。
-- 改任务认领、依赖或状态存储：看 [`store.go`](internal/control/store.go)、[`gates.go`](internal/control/gates.go) 及对应测试。涉及 `project.json` 格式时，核对现有 version 1 文件和[任务图模板](templates/project_template.json)。
-- 改整体状态查询或记录写入：看 [`status.go`](internal/control/status.go)、[`status_revision.go`](internal/control/status_revision.go) 和 [`delivery.go`](internal/control/delivery.go)，同时核对 CLI 测试、[`delivery_test.go`](internal/control/delivery_test.go) 与[整体交付记录](skills/delivery-flow/references/delivery_records.md)。
+- 改命令、参数、输出或退出码：从 [`coordctl/main.go`](coordctl/main.go) 的 `run` 入手，同时检查 [`main_test.go`](coordctl/main_test.go) 和 [CLI 参考](docs/cli.md)。
+- 改任务图初始化：看 [`job_init.go`](coordctl/internal/delivery_control/job_init.go) 和[控制准备](skills/delivery-flow/references/control_preparation.md)。改任务认领、依赖或状态存储：看 [`store.go`](coordctl/internal/delivery_control/store.go)、[`gates.go`](coordctl/internal/delivery_control/gates.go) 及对应测试。涉及任务图格式时，核对现有 version 1 文件和[控制文件字段](docs/cli.md#控制文件字段)。
+- 改整体阶段或合法跳转：先看 [`rules.go`](coordctl/internal/delivery_stage/rules.go)。阶段的进入、离开检查登记在该阶段，只对指定路径生效的检查登记在那条边上；相关证据通过 [`delivery_stage_adapter.go`](coordctl/internal/delivery_control/delivery_stage_adapter.go) 提供。改状态查询或持久化看 [`status.go`](coordctl/internal/delivery_control/status.go)、[`status_revision.go`](coordctl/internal/delivery_control/status_revision.go) 和 [`delivery.go`](coordctl/internal/delivery_control/delivery.go)。同时核对 CLI 测试、[整体交付状态机](docs/delivery-state-machine.md)和[整体交付记录](skills/delivery-flow/references/delivery_records.md)。
 - 改评审证据工具：看 [`review_evidence.py`](skills/_shared/scripts/review_evidence.py)、[`review_scope.py`](skills/_shared/scripts/review_scope.py)、同目录回归测试及[证据冻结与核验](skills/_shared/references/evidence_freezing.md)。
 - 改安装或初始化：看[入口 Skill](skills/agent-delivery-kit/SKILL.md) 和 README 的「快速开始」。
 - 改阶段执行：从 [delivery-flow](skills/delivery-flow/SKILL.md) 定位阶段 Skill、参考和模板。[控制准备](skills/delivery-flow/references/control_preparation.md)负责协调者的任务规划与初始化；[任务执行](skills/task-execution/SKILL.md)及其[调用模板](skills/task-execution/assets/task_input_template.md)负责编码 writer 的执行步骤与输入。
 - 改评审或验收：[task-review](skills/task-review/SKILL.md)负责任务固定差异、方案及需求约束和代码逻辑；[integration-validation](skills/integration-validation/SKILL.md)负责需求功能场景、验收路径与运行版本。核对各自模板、角色 prompt 和协调入口。
 - 改跨阶段规则：核对实际调用点，按下文的规则归属维护。正文同步由指定 writer 执行，整体记录由协调者维护，职责见[委派约定](skills/delivery-flow/references/agent_delegation.md)。
-- 改需求级指令或专业角色：分别核对[通用 AGENTS 模板](skills/delivery-flow/assets/AGENTS_template.md) 或 [`agents/`](agents/) 及委派约定，保持与阶段 Skill 一致。
+- 改需求级指令或专业角色：分别核对[通用 AGENTS 模板](skills/delivery-flow/assets/AGENTS_template.md) 或 [`agents/`](agents/) 和[角色配置](skills/agent-delivery-kit/references/optional-agent-setup.md)，并核对受影响的阶段与委派约定。
 
 ## 本地开发
 
@@ -36,18 +36,18 @@ docs/              CLI 参考和 README 配图
 
 ### 状态与写入入口
 
-`project.json` 是 CLI 管理的任务状态，`decisions.jsonl` 由 CLI 追加；`delivery.json` 中的整体进度和确认记录由协调 Agent 决定，并统一通过 `coordctl delivery-update` 写入。所有写入者使用目标文件名加 `.lock` 的锁，不自选锁名或直接覆盖记录。
+任务图（新交付为 `control/job.json`）由 CLI 创建和更新，`decisions.jsonl` 由 CLI 追加；`delivery.json` 中的整体进度和确认记录由协调 Agent 决定，并统一通过 `coordctl delivery-update` 写入。所有写入者使用目标文件名加 `.lock` 的锁，不自选锁名或直接覆盖记录。
 
 ## 测试
 
-测试使用临时目录和虚构数据。迭代时先跑受影响的包；交接 Go 改动前，对最终修订运行：
+测试使用临时目录和虚构数据。迭代时先跑受影响的包；交接 Go 改动前，在仓库根目录对最终修订运行：
 
 ```bash
-go test ./... -count=1
-go vet ./...
+go -C coordctl test ./... -count=1
+go -C coordctl vet ./...
 ```
 
-如果 `workspaces/` 下的 Go 源码会被扫到，用包含当前改动、不含该目录的临时副本验证。评审证据脚本的回归入口见 [README](README.md#构建并试运行-cli)。
+评审证据脚本的回归入口见 [README](README.md#构建并试运行-cli)。
 
 只改文档或 Skills 时，检查格式、相对链接及章节锚点，核对 README、CLI 参考、角色 prompt 和模板中受影响的说明。可运行示例变更时，验证受影响的示例。
 
