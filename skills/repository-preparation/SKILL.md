@@ -23,11 +23,13 @@ description: Verifies baselines and prepares authorized worktrees. Use when the 
 
 ## 3. 创建或复用 worktree
 
-默认目标为 `<需求目录>/repos/<仓库别名>`，已有需求沿用已核实的工作区。创建前按[产物路径规则](../_shared/references/artifact_management.md#1-创建前先分类)校验单一路径段、实际解析位置、父目录和符号链接。用 `git check-ref-format --branch` 检查需求分支，核对它与源分支不同；使用绝对路径和已验证的完整 commit。
+默认目标见[产物分类](../_shared/references/artifact_management.md#1-创建前先分类)中的「正式业务工作区」，已有需求沿用已核实的工作区。创建前按同节的路径规则核对目标。用 `git check-ref-format --branch` 检查需求分支，核对它与源分支不同；使用绝对路径和已验证的完整 commit。
+
+准备工作区或核查执行环境前，按[写入前准备产物](../_shared/references/artifact_management.md#2-写入前准备产物)的父节正文核对本轮的材料及资源需求。
 
 | 实际情况 | 处理 |
 |---|---|
-| 需求分支不存在，目标未占用 | 从第 2 节固定的 `BASE_COMMIT` 创建分支及 worktree，见下方命令。 |
+| 需求分支不存在，目标未占用 | 从第 2 节固定的 `BASE_COMMIT` 创建分支及 worktree。 |
 | 需求分支已存在但未被 worktree 占用，目标可用 | 先证明分支属于本需求、当前提交沿用记录基线；归档重建还须核对分支 tip 等于已核实的重建起点。核验后挂载现有分支，不重建或移动分支。 |
 | 目标已有 worktree | 核对其注册关系和源仓身份、分支、固定基线、HEAD、未提交改动及实际占用（含 writer 和活跃验证）。确认属于本需求且不存在冲突才复用，保留已有工作。 |
 
@@ -55,7 +57,7 @@ git -C "$SOURCE_REPO" worktree add -- "$WORKTREE_PATH" "$BRANCH"
 
 默认从仓库指令、模块或 lockfile、已有构建/测试入口和确认方案中，只读核对所需工具链、依赖获取方式、必要外部条件及其可用情况。记录环境缺口和对后续任务的影响，供控制准备确定执行条件。
 
-本阶段为核实具体环境条件而需运行构建或检查命令时，先确定命令及检查目的，再读[执行前核查](../_shared/references/validation.md#1-执行前核查)第 1 节正文中适用于该命令的要求，核实运行条件、副作用与隔离。创建或回收 runtime 时查[临时资源生命周期](../_shared/references/artifact_management.md#4-临时资源生命周期)中相应步骤；运行后按[关联运行证据](../_shared/references/evidence_freezing.md#3-关联运行证据)保存实际结果及被测输入。
+为核实具体环境条件而需运行构建或检查命令时，先确定检查目的，再按[执行前核查](../_shared/references/validation.md#1-执行前核查)父节正文判断能否执行。创建或回收 runtime 时查[临时资源生命周期](../_shared/references/artifact_management.md#4-临时资源生命周期)中相应步骤；运行后按[关联运行证据](../_shared/references/evidence_freezing.md#3-关联运行证据)保存实际结果及被测输入。
 
 ## 5. 交回准备结果
 

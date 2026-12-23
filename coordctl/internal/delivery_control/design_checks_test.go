@@ -231,6 +231,85 @@ func TestDesignGateEmptyChecklistNeedsCoverageReview(t *testing.T) {
 	}
 }
 
+func TestDesignGateReviewBasedOnConsequences(t *testing.T) {
+	for _, tc := range []struct {
+		name, wantIssue string
+	}{
+		{"self check with verified evidence", ""},
+		{"self check with no prerequisites", ""},
+		{"self check without rationale", "review_reason"},
+		{"self check with stale draft", "design document"},
+		{"self check with pending evidence", "feasibility check is pending"},
+		{"self check with changed evidence", "contract.md"},
+		{"self check with an approved deferral", "requires independent review"},
+		{"self check with a carried review", "review must be absent"},
+		{"required review missing", "design_checks.review"},
+		{"required review passed", ""},
+		{"required review rationale changed", "checks_sha256"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			record := designFixture(t, dir)
+			checks := record["design_checks"].(map[string]any)
+			item := checks["items"].([]any)[0].(map[string]any)
+			required := strings.HasPrefix(tc.name, "required")
+			checks["review_required"] = required
+			checks["review_reason"] = "An incorrect premise would only require reverting a local change."
+			if required {
+				checks["review_reason"] = "An incorrect premise would invalidate the external contract."
+			}
+			delete(checks, "review")
+			switch tc.name {
+			case "self check with no prerequisites":
+				checks["items"] = []any{}
+			case "self check without rationale":
+				checks["review_reason"] = " "
+			case "self check with stale draft", "self check with changed evidence":
+				name := "design.md"
+				if tc.name == "self check with changed evidence" {
+					name = "contract.md"
+				}
+				if err := os.WriteFile(filepath.Join(dir, name), []byte("unreviewed changes"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case "self check with pending evidence":
+				item["status"] = "pending"
+			case "self check with an approved deferral":
+				item["status"], item["approval_id"] = "deferred", "A1"
+				record["approvals"] = []any{map[string]any{
+					"id": "A1", "stage": "design", "version": "v1", "reviewer": "user",
+					"at": "2026-12-17T16:00:00+08:00", "evidence": "Explicit deferral.",
+					"design_check_ids": []string{"contract"},
+				}}
+			case "self check with a carried review", "required review passed":
+				sealDesignFixture(t, checks)
+			case "required review rationale changed":
+				sealDesignFixture(t, checks)
+				checks["review_reason"] = "An incorrect premise would prevent a safe rollback."
+			}
+			path := filepath.Join(dir, "delivery.json")
+			before := writeJSONFixture(t, path, record)
+			err := UpdateDelivery(path, []byte(`{"status":"awaiting_design_review","history":`+stageHistoryFixture+`}`), fixtureHash(before))
+			if tc.wantIssue != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantIssue) {
+					t.Fatalf("expected %q, got %v", tc.wantIssue, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("valid gate input rejected: %v", err)
+			}
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := UpdateDelivery(path, []byte(`{"status":"design_confirmed","history":`+stageHistoryFixture+`}`), fixtureHash(after)); err == nil {
+				t.Fatal("readiness bypassed whole-document confirmation")
+			}
+		})
+	}
+}
+
 func TestDesignGateTaskWritesRejectLegacyMissingChecks(t *testing.T) {
 	dir := t.TempDir()
 	path, project := filepath.Join(dir, "delivery.json"), filepath.Join(dir, "project.json")

@@ -23,7 +23,7 @@ DELIVERY=/absolute/path/to/requirement/delivery.json
 
 `claim`、首次 `complete` 和 `skip` 只允许在 `control_ready` 或 `developing` 写入，并检查[待批决策](#decide记录设计偏离)、当前方案证据和任务阻塞。
 
-`status` 和上述写入按方案前置的 `task_ids` 限定影响，`resolved_task_ids` 标记已解除的任务。新前置未入清单或延期批准被撤销时，只阻止关联任务；前置未限定任务、核查项未关联已知前置，或方案版本、文件、清单结构、独立复核失效时，按整体缺口处理。有效延期可保留未解除的事实，既不阻塞普通任务，也不解除其他阶段的阻塞。完整诊断见 `status.design_check_issues`；整体阶段推进按[方案可行性检查](delivery-state-machine.md#方案可行性检查)执行。
+`status` 和上述写入按方案前置的 `task_ids` 限定影响，`resolved_task_ids` 标记已解除的任务。新前置未入清单或延期批准被撤销时，只阻止关联任务；前置未限定任务、核查项未关联已知前置，或方案版本、文件、清单结构、复核决定或必需的复核记录不满足条件时，按整体缺口处理。有效延期可保留未解除的事实，既不阻塞普通任务，也不解除其他阶段的阻塞。完整诊断见 `status.design_check_issues`；整体阶段推进按[方案可行性检查](delivery-state-machine.md#方案可行性检查)执行。
 
 ## 命令
 

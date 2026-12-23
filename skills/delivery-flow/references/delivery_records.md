@@ -61,11 +61,13 @@
 
 协调者及其辅助脚本通过 [`coordctl delivery-update`](../../../docs/cli.md#delivery-update统一写入整体记录)创建、更新或归档整体记录，优先复用需求独立 CLI。交接写入前确认旧协调者及脚本已停止；锁文件存在或为空都不能证明持锁状态。
 
+沿用现有状态入口，不另建实时状态清单。普通问答和不改变交付事实的文字修改不追加状态记录。
+
 首次登记批准和修复时使用稳定 ID。写入前按 ID 和实际证据核对：同一事件补齐原项；相同 ID 指向不同事实时先解决冲突。旧记录缺少 ID 时，按阶段、任务、决策或修复范围及真实批准依据匹配，不能仅因回复文字相同而合并。
 
 ### 方案可行性登记
 
-协调者按技术设计的[记录结构与一致性](../../technical-design/references/feasibility_review.md#2-记录结构与一致性)父节正文登记当前版本的 `design_checks`。首次或实质修订时，先在方案整理阶段登记待复核清单，将 `status` 返回的清单摘要交独立复核者；收到与当前稿和清单匹配的复核记录及报告后再登记结果。已知方案前置阻塞记录 `stage: "design"`，稳定 ID 对应清单项。收到等价复核时按[等价文档维护](../../technical-design/references/feasibility_review.md#等价文档维护)登记 `document_review` 及报告；有延期批准时按[延期登记输出](../../technical-design/references/feasibility_review.md#延期登记输出)登记实际依据。
+协调者按技术设计的[记录结构与一致性](../../technical-design/references/feasibility_review.md#2-记录结构与一致性)父节正文核对本轮返回的复核决定、理由及当前稿证据。收到作者自查结果时直接登记 `design_checks`，清除不适用的复核记录。收到待独立复核清单时，先在方案整理阶段登记清单，将 `status` 返回的清单摘要交独立复核者；收到与当前稿和清单匹配的复核记录及报告后再登记结果。已知方案前置阻塞记录 `stage: "design"`，稳定 ID 对应清单项。收到等价复核时按[等价复核记录](../../technical-design/references/feasibility_review.md#等价复核记录)登记 `document_review` 及报告；有延期批准时按[延期登记输出](../../technical-design/references/feasibility_review.md#延期登记输出)登记实际依据。
 
 ### 集成验收记录
 

@@ -155,7 +155,7 @@ Agent 会依次交付以下材料。你围绕当前版本和范围确认结果�
 - **业务仓库**：Git、对应语言工具链、可获取的依赖和所需隔离验证环境。
 - **评审证据工具**：使用自带 Python 脚本时，需要 Python 3.9+ 和 Git 2.33+。
 
-无需安装外部 Skills 或自定义 Agent。`agents/` 中的需求设计、任务评审和集成验收角色可按宿主能力安装，见[配置可选专业角色](skills/agent-delivery-kit/references/optional-agent-setup.md)。
+无需安装外部 Skills 或自定义 Agent。可选的外部 Skills 由宿主环境管理，工具包不会自动安装。`agents/` 中的需求设计、任务评审和集成验收角色可按宿主能力安装，见[配置可选专业角色](skills/agent-delivery-kit/references/optional-agent-setup.md)。
 
 ## 使用边界
 
@@ -192,7 +192,7 @@ Skills 指导 Agent 执行各阶段，模板组织输入和产出，`coordctl` �
 | 阶段执行者 | 在分配范围内整理文档、编码、评审或验收，并返回证据 |
 | `coordctl` | 管理任务认领、依赖、完成和决策日志，提供整体状态查询及加锁更新入口 |
 
-[`review_evidence.py`](skills/_shared/scripts/review_evidence.py) 从同一候选重建累计与增量差异；[`review_scope.py`](skills/_shared/scripts/review_scope.py) 检查累计或增量的变更块目的覆盖及需求外授权关联。两者帮助评审者定位遗漏并核对记录，实际业务判断和批准仍由相应执行者及用户完成。
+[`review_evidence.py`](skills/_shared/scripts/review_evidence.py) 从同一候选重建累计与增量差异；[`review_scope.py`](skills/_shared/scripts/review_scope.py) 检查累计或增量的变更块目的覆盖及需求外授权关联。[交接产物增量检查](skills/_shared/references/artifact_management.md#增量检查)用于发现本轮新增材料和必需证据缺口。工具帮助执行者定位遗漏，实际业务判断和批准仍由相应执行者及用户完成。
 
 你通常通过对话使用工具包，无需手写任务图或逐条运行状态命令。需要查看或接入自动化时，再查 [CLI 参考](docs/cli.md)。
 
@@ -285,10 +285,11 @@ printf '%s\n' '{"version":1,"name":"smoke-test","tasks":[]}' > "$CLI_DIR/smoke-j
 
 这一步只检查 CLI 是否可运行。试运行二进制和空任务图位于 `$CLI_DIR`，用完可删除该临时目录；正式交付使用需求独立的控制目录和二进制。命令、控制文件字段和退出码见 [CLI 文档](docs/cli.md)。
 
-Go 代码改动的交接检查见 [AGENTS.md 的测试要求](AGENTS.md#测试)。评审脚本回归使用 Python 3.9+、Git 2.33+ 和 Go，在临时仓库中验证差异重建、目的覆盖及现有 CLI 的授权结果：
+Go 代码改动的交接检查见 [AGENTS.md 的测试要求](AGENTS.md#测试)。脚本回归使用 Python 3.9+ 和 Git 2.33+。共享脚本另需 Go，用于验证现有 CLI 的授权结果：
 
 ```bash
-python3 -B -m unittest discover -s skills/_shared/scripts -p 'test_review_*.py'
+python3 -B -m unittest discover -s skills/_shared/scripts
+python3 -B -m unittest discover -s skills/technical-design/scripts
 ```
 
 ### 项目进展

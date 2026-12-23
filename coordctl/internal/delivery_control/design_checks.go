@@ -33,7 +33,9 @@ type designChecks struct {
 	Author         string        `json:"author"`
 	DocumentSHA256 string        `json:"document_sha256"`
 	Items          []designCheck `json:"items"`
-	Review         designReview  `json:"review"`
+	ReviewRequired *bool         `json:"review_required"`
+	ReviewReason   string        `json:"review_reason"`
+	Review         *designReview `json:"review"`
 	DocumentReview *designReview `json:"document_review"`
 }
 
@@ -150,7 +152,7 @@ func (r deliveryRecord) designCheckApplies(id, taskID string) bool {
 	return !scoped
 }
 
-// designReadiness verifies consistency; the independent reviewer must verify truth and coverage.
+// designReadiness verifies consistency. Assessing consequences and evidence coverage requires judgment.
 func (r deliveryRecord) designReadiness(path string) (string, []statusIssue) {
 	return r.designReadinessForTask(path, "")
 }
@@ -175,9 +177,16 @@ func (r deliveryRecord) designReadinessForTask(path, taskID string) (string, []s
 	if strings.TrimSpace(checks.Author) == "" {
 		add("design_checks.author is required")
 	}
+	// Existing checklists without an explicit decision still require independent review.
+	reviewRequired := checks.ReviewRequired == nil || *checks.ReviewRequired
+	if checks.ReviewRequired != nil && strings.TrimSpace(checks.ReviewReason) == "" {
+		add("design_checks.review_reason must explain the consequences of an incorrect premise")
+	}
 	dir := filepath.Dir(path)
 	documentSHA256 := checks.DocumentSHA256
-	if checks.DocumentReview != nil {
+	if !reviewRequired && checks.DocumentReview != nil {
+		add("design_checks.document_review must be absent for an author self-check")
+	} else if checks.DocumentReview != nil {
 		baseline, err := hex.DecodeString(checks.DocumentSHA256)
 		if err != nil || len(baseline) != sha256.Size || checks.DocumentSHA256 != hex.EncodeToString(baseline) {
 			add("design_checks.document_sha256 must identify the original feasibility baseline")
@@ -191,7 +200,7 @@ func (r deliveryRecord) designReadinessForTask(path, taskID string) (string, []s
 		add("design document: " + err.Error())
 	}
 	if checks.Items == nil {
-		add("design_checks.items must be an explicit array; [] requires an independent coverage review")
+		add("design_checks.items must be an explicit array")
 	}
 	items := make(map[string]designCheck)
 	for _, item := range checks.Items {
@@ -205,6 +214,9 @@ func (r deliveryRecord) designReadinessForTask(path, taskID string) (string, []s
 		if !slices.Contains([]string{"pending", "verified", "deferred"}, item.Status) {
 			add(item.ID + ": feasibility check has an invalid status")
 			continue
+		}
+		if item.Status == "deferred" && !reviewRequired {
+			add(item.ID + ": deferring a prerequisite requires independent review")
 		}
 		if !r.designCheckApplies(item.ID, taskID) {
 			continue
@@ -238,8 +250,15 @@ func (r deliveryRecord) designReadinessForTask(path, taskID string) (string, []s
 			add(blocker.ID + ": design prerequisite blocker is unresolved")
 		}
 	}
-	for _, issue := range checks.Review.issues(dir, checks.Author, digest, "passed") {
-		add("design_checks.review: " + issue)
+	switch {
+	case reviewRequired && checks.Review == nil:
+		add("design_checks.review: independent review is required")
+	case reviewRequired:
+		for _, issue := range checks.Review.issues(dir, checks.Author, digest, "passed") {
+			add("design_checks.review: " + issue)
+		}
+	case checks.Review != nil:
+		add("design_checks.review must be absent for an author self-check")
 	}
 	return digest, issues
 }

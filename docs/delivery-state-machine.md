@@ -79,7 +79,7 @@
 
 新登记当前方案版本的确认也须通过检查。对方案字段或 `design_checks` 的修改，在以下任一情况同样受检：处于上述受保护阶段、处于以它们为恢复目标的 `blocked`，或方案 `review_status` 为 `awaiting_review`、`awaiting_confirmation` 或 `confirmed`。仅记录新阻塞、撤销批准或先进入 `blocked` 可保存真实事实；之后恢复或推进到受保护阶段时再按完整条件检查。
 
-门禁消费[方案可行性登记](../skills/delivery-flow/references/delivery_records.md#方案可行性登记)中的当前版本证据。旧记录查询照常保留诊断；推进没有免补门禁的通用旧记录例外。
+门禁消费[方案可行性登记](../skills/delivery-flow/references/delivery_records.md#方案可行性登记)中的当前版本证据。显式登记作者自查时，检查决定理由、当前稿摘要和清单证据；需要独立复核或旧记录未登记决定时，还须有有效的独立复核记录。CLI 核对记录和证据的一致性，复核决定是否合理由执行者判断。旧记录查询照常保留诊断；推进没有免补门禁的通用旧记录例外。
 
 ### 正常完成条件
 
