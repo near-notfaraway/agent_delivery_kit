@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"example.com/agent_delivery_kit/coordctl/internal/delivery_control"
+	"example.com/agent_delivery_kit/coordctl/internal/delivery_dashboard"
 )
 
 func main() {
@@ -16,11 +20,13 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: coordctl <claim|complete|context|decide|delivery-update|job-init|skip|status|summary|task-add> [flags]")
+		fmt.Fprintln(stderr, "usage: coordctl <claim|complete|context|dashboard|decide|delivery-update|job-init|skip|status|summary|task-add> [flags]")
 		return 2
 	}
 
 	switch args[0] {
+	case "dashboard":
+		return runDashboard(args[1:], stdout, stderr)
 	case "delivery-update":
 		flags := flag.NewFlagSet("delivery-update", flag.ContinueOnError)
 		flags.SetOutput(stderr)
@@ -266,6 +272,35 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "unknown command %q\n", args[0])
 		return 2
 	}
+}
+
+func runDashboard(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("dashboard", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	root := flags.String("root", "./workspaces", "workspace directory to scan")
+	var extra []delivery_dashboard.Source
+	flags.Func("delivery-dir", "add one requirement directory (repeatable)", func(value string) error {
+		if value == "" {
+			return fmt.Errorf("delivery directory is empty")
+		}
+		extra = append(extra, delivery_dashboard.Source{Kind: "requirement", Path: value})
+		return nil
+	})
+	if err := flags.Parse(args); err != nil || flags.NArg() != 0 || *root == "" {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		fmt.Fprintln(stderr, "usage: coordctl dashboard [--root <directory>] [--delivery-dir <directory>]...")
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	sources := append([]delivery_dashboard.Source{{Kind: "workspace", Path: *root}}, extra...)
+	if err := delivery_dashboard.Serve(ctx, sources, stdout); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return 0
 }
 
 func jobFlag(flags *flag.FlagSet) *string {

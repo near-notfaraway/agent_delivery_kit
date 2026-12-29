@@ -1,5 +1,10 @@
 package delivery_stage
 
+import (
+	"maps"
+	"slices"
+)
+
 var (
 	requirementRollback = []string{"analyzing_requirement"}
 	documentRollbacks   = []string{"analyzing_requirement", "designing"}
@@ -30,6 +35,9 @@ var lifecycle = definitions{
 
 // AllowsTaskWrites reports whether ordinary task writes are allowed in stage.
 func AllowsTaskWrites(stage string) bool { return lifecycle[stage].taskWrites }
+
+// KnownStages returns the identifiers accepted by the lifecycle.
+func KnownStages() []string { return slices.Sorted(maps.Keys(lifecycle)) }
 
 // AllowsJobInit reports whether the initial graph can be created in stage.
 func AllowsJobInit(stage string) bool { return lifecycle[stage].initGraph }

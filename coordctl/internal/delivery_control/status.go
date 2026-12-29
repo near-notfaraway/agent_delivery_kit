@@ -146,25 +146,8 @@ func ReadDeliveryStatus(deliveryPath, projectPath string) (DeliveryStatus, error
 		return DeliveryStatus{}, fmt.Errorf("%s: missing delivery status or unsupported schema version %d", deliveryPath, record.Version)
 	}
 	record.deliveryPath = deliveryPath
-	status := DeliveryStatus{
-		Name: record.Name, Stage: record.Status, ResumeStage: record.ResumeStatus,
-		Ready: []string{}, Tasks: []taskStatus{}, Blockers: []blockerRecord{},
-		PendingDocuments: []documentStatus{}, PendingDecisions: []Decision{},
-		GraphIssues: []statusIssue{}, Revisions: []revisionStatus{},
-	}
+	status := record.statusOverview()
 	status.DesignChecksSHA256, status.DesignCheckIssues = record.designReadiness(deliveryPath)
-	for _, kind := range []string{"requirement", "design"} {
-		doc := record.Documents[kind]
-		if slices.Contains([]string{"clarifying", "pending", "awaiting_review", "awaiting_confirmation"}, doc.ReviewStatus) {
-			doc.Kind = kind
-			status.PendingDocuments = append(status.PendingDocuments, doc)
-		}
-	}
-	for _, blocker := range record.Blockers {
-		if blocker.ResolvedAt == "" {
-			status.Blockers = append(status.Blockers, blocker)
-		}
-	}
 	projectPath, required := locateProject(deliveryPath, projectPath, record)
 	store := NewStore(projectPath)
 	project, err := store.Load()
@@ -190,6 +173,29 @@ func ReadDeliveryStatus(deliveryPath, projectPath string) (DeliveryStatus, error
 	status.PendingDecisions = append(status.PendingDecisions, record.pendingDecisions(decisions)...)
 	status.readTasks(store, project, record)
 	return status, nil
+}
+
+// statusOverview extracts the recorded stage, document review and blocker facts.
+func (r deliveryRecord) statusOverview() DeliveryStatus {
+	status := DeliveryStatus{
+		Name: r.Name, Stage: r.Status, ResumeStage: r.ResumeStatus,
+		Ready: []string{}, Tasks: []taskStatus{}, Blockers: []blockerRecord{},
+		PendingDocuments: []documentStatus{}, PendingDecisions: []Decision{},
+		GraphIssues: []statusIssue{}, Revisions: []revisionStatus{},
+	}
+	for _, kind := range []string{"requirement", "design"} {
+		doc := r.Documents[kind]
+		if slices.Contains([]string{"clarifying", "pending", "awaiting_review", "awaiting_confirmation"}, doc.ReviewStatus) {
+			doc.Kind = kind
+			status.PendingDocuments = append(status.PendingDocuments, doc)
+		}
+	}
+	for _, blocker := range r.Blockers {
+		if blocker.ResolvedAt == "" {
+			status.Blockers = append(status.Blockers, blocker)
+		}
+	}
+	return status
 }
 
 // locateProject respects an explicit path and the old recorded control locations.

@@ -258,6 +258,10 @@ func (s *Store) readDecisionLog() ([]Decision, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseDecisionLog(path, data)
+}
+
+func parseDecisionLog(path string, data []byte) ([]Decision, error) {
 	var decisions []Decision
 	byID := map[string]Decision{}
 	for i, line := range bytes.Split(data, []byte{'\n'}) {
