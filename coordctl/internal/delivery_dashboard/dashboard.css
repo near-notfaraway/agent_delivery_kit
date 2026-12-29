@@ -100,10 +100,11 @@ th[aria-sort="ascending"] .sort-asc,th[aria-sort="descending"] .sort-desc{color:
 }
 .stage-filters summary::marker{content:""}
 .stage-filters summary::-webkit-details-marker{display:none}
-.stage-filters summary{cursor:pointer;white-space:nowrap;max-inline-size:100%}
+.stage-filters summary{cursor:pointer;white-space:nowrap;max-inline-size:100%;flex-wrap:wrap;row-gap:2px}
+.stage-filter-title{display:inline-flex;align-items:center;gap:inherit}
 .stage-filters summary svg{flex:none;color:var(--accent)}
 .stage-filters[open] summary,.stage-filters summary:active{background:var(--action-soft)}
-#stage-summary{padding:0 4px;border:1px solid var(--line);border-radius:4px;background:var(--white);color:var(--muted);font-size:.6875rem;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis}
+#stage-summary{padding:0 4px;border:1px solid var(--line);border-radius:4px;background:var(--white);color:var(--muted);font-size:.6875rem;font-variant-numeric:tabular-nums;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}
 .stage-panel{padding:10px;border:1px solid var(--line);border-radius:var(--radius);background:var(--white)}
 .stage-panel:not([popover]){margin-block-start:6px}
 .stage-panel[popover]{position:fixed;inset:0 auto auto 0;margin:0;inline-size:17rem;overflow:auto;color:var(--ink);box-shadow:var(--shadow-overlay)}
@@ -235,8 +236,9 @@ dl{display:grid;grid-template-columns:minmax(72px,auto) 1fr;gap:4px 12px;margin:
   .table-scroll{--name-width:41cqi;--status-width:clamp(99px,30cqi,125px);--attention-width:calc(100cqi - 2px - var(--name-width) - var(--status-width));--date-width:10rem;--table-min:calc(100cqi - 2px + 2 * var(--date-width))}
   .table-scroll :is(th,td){padding:8px 6px}
   .table-scroll :is(tbody th,thead th:first-child){border-inline-end:1px solid var(--line)}
-  .stage-filters summary{font-size:.75rem;gap:2px;margin-inline-start:-4px;padding-inline:1px}
-  #stage-summary{padding-inline:2px}
+  .stage-filters summary{font-size:.75rem;column-gap:1px;margin-inline-start:-4px;padding-inline:1px;max-inline-size:calc(100% + 4px)}
+  .stage-filters summary svg{inline-size:12px}
+  #stage-summary{padding-inline:1px}
   .table-scroll td:nth-child(2) .status{white-space:normal;padding-inline:6px}
   .table-scroll td:nth-child(2) .status::before{display:none}
   .table-scroll th a[data-delivery-link]{font-size:.86rem}
