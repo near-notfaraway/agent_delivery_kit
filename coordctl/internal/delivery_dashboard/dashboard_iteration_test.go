@@ -194,7 +194,11 @@ func TestOverviewStageUnionAndSearchScopedMetrics(t *testing.T) {
 		{"共同 开发", "developing", "2026-12-20T10:00:00+08:00"},
 		{"共同 阻塞", "blocked", "2026-12-20T03:00:00Z"},
 		{"共同 结项", "completed", "2026-12-20T01:00:00Z"},
-		{"共同 等待", "awaiting_requirement_review", "2026-12-20T01:00:00Z"},
+		{"共同 等待需求", "awaiting_requirement_review", "2026-12-20T01:00:00Z"},
+		{"共同 等待方案", "awaiting_design_review", "2026-12-20T01:00:00Z"},
+		{"共同 等待确认", "awaiting_confirmation", "2026-12-20T01:00:00Z"},
+		{"共同 等待代码", "awaiting_code_review", "2026-12-20T01:00:00Z"},
+		{"独立 等待", "awaiting_design_review", "2026-12-20T01:00:00Z"},
 		{"独立 开发", "developing", "2026-12-20T01:00:00Z"},
 	} {
 		extra := ""
@@ -213,22 +217,42 @@ func TestOverviewStageUnionAndSearchScopedMetrics(t *testing.T) {
 	if strings.Contains(body, "共同 结项") || strings.Contains(body, "共同 等待") || strings.Contains(body, "独立 开发") || strings.Index(body, "共同 开发") > strings.Index(body, "共同 阻塞") {
 		t.Fatal("stage union or chronological ordering is incorrect")
 	}
-	assertText(t, body, `data-metric="all" ><span class="">全部需求</span><strong>4</strong>`,
-		`data-metric="active" ><span class="active">进行中需求</span><strong>2</strong>`,
+	assertText(t, body, `data-metric="all" ><span class="">全部需求</span><strong>7</strong>`,
+		`data-metric="waiting" ><span class="waiting">待确认或评审</span><strong>4</strong>`,
 		`data-metric="blocked" ><span class="blocked">阻塞中需求</span><strong>1</strong>`,
 		`data-metric="completed" ><span class="done">已结项需求</span><strong>1</strong>`)
 	if got := strings.Count(body, `class="metric-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"`); got != 4 {
 		t.Fatalf("got %d decorative metric icons, want one per metric", got)
 	}
-	clicked := followOverviewLink(t, h, body, `data-metric="active"`)
-	assertText(t, clicked, "2 项需求", "共同 等待", "共同 开发", `aria-sort="ascending"`, `value="共同"`)
-	if strings.Contains(clicked, "共同 阻塞") || strings.Contains(clicked, "共同 结项") || strings.Contains(clicked, "独立 开发") {
-		t.Fatal("active card did not replace the stage filter while preserving search")
+	clicked := followOverviewLink(t, h, body, `data-metric="waiting"`)
+	assertText(t, clicked, "4 项需求", "共同 等待需求", "共同 等待方案", "共同 等待确认", "共同 等待代码",
+		`data-metric="waiting" aria-current="true"`, `aria-sort="ascending"`, `value="共同"`)
+	if strings.Contains(clicked, "共同 开发") || strings.Contains(clicked, "共同 阻塞") || strings.Contains(clicked, "共同 结项") || strings.Contains(clicked, "独立 ") {
+		t.Fatal("waiting card did not replace the stage filter while preserving search")
 	}
 	assertText(t, body, `id="stage-summary" aria-hidden="true">2`, `id="stage-option-search" type="search"`, `id="stage-empty" role="status"`, `form="overview-filters" type="submit"`, "已选 2 个阶段")
-	assertText(t, followOverviewLink(t, h, body, "data-clear-stages"), `id="stage-summary" aria-hidden="true">不限`, `aria-sort="ascending"`, `value="共同"`, "4 项需求")
+	assertText(t, followOverviewLink(t, h, body, "data-clear-stages"), `id="stage-summary" aria-hidden="true">不限`, `aria-sort="ascending"`, `value="共同"`, "7 项需求")
 	body = send(t, h, "GET", "/session/?stage=not-a-stage", "", nil, 200).Body.String()
 	assertText(t, body, "所选状态不存在", "0 项需求")
+}
+
+func TestOverviewStageSummaryNamesSingleSelection(t *testing.T) {
+	h, err := NewHandler("127.0.0.1:8888", "/session/", []Source{{Kind: "workspace", Path: t.TempDir()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ query, summary, description string }{
+		{"", "不限", "不限阶段"},
+		{"?stage=analyzing_requirement", "需求分析", "已选：需求分析"},
+		{"?stage=awaiting_code_review", "等待代码评审（历史状态）", "已选：等待代码评审（历史状态）"},
+		{"?stage=analyzing_requirement&stage=developing", "2", "已选 2 个阶段"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			body := send(t, h, "GET", "/session/"+tc.query, "", nil, 200).Body.String()
+			assertText(t, body, `id="stage-summary" aria-hidden="true">`+tc.summary+`</span>`,
+				`id="stage-selection">`+tc.description+`</span>`)
+		})
+	}
 }
 
 func TestOverviewPaginationAndReturn(t *testing.T) {
@@ -273,7 +297,7 @@ func TestOverviewPaginationAndReturn(t *testing.T) {
 	assertText(t, back, "11–20", "Paged delivery 10")
 	first := followOverviewLink(t, h, body, `data-sort="updated"`)
 	assertText(t, first, "1–10", "Paged delivery 22", "最近更新：降序", "第 1 页，共 3 页")
-	filtered := followOverviewLink(t, h, body, `data-metric="active"`)
+	filtered := followOverviewLink(t, h, body, `data-metric="all"`)
 	assertText(t, filtered, "1–10", "Paged delivery 00", "最近更新：升序")
 	next := followOverviewLink(t, h, body, `data-page="next"`)
 	assertText(t, next, "21–23", "Paged delivery 22", "第 3 页，共 3 页")

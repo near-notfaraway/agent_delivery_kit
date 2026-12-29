@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -181,6 +182,97 @@ func TestDashboardReviewEntryRequiresPendingCandidate(t *testing.T) {
 	}
 	if err := update("awaiting_requirement_review"); err == nil {
 		t.Fatal("entered review without a pending candidate")
+	}
+}
+
+func TestDashboardResumedReviewBindsEffectiveCandidate(t *testing.T) {
+	for _, kind := range []string{"requirement", "design"} {
+		for _, scenario := range []string{"current", "cleared", "not pending", "resubmitted"} {
+			t.Run(kind+"/"+scenario, func(t *testing.T) {
+				dir := t.TempDir()
+				path := filepath.Join(dir, "delivery.json")
+				if err := UpdateDelivery(path, []byte(`{"history":`+stageHistoryFixture+`}`), "absent"); err != nil {
+					t.Fatal(err)
+				}
+				update := func(stage, fields string) {
+					t.Helper()
+					current, err := os.ReadFile(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if stage != "" {
+						fields += fmt.Sprintf(`,"status":%q,"history":%s`, stage, appendDashboardHistory(t, path))
+					}
+					if err := UpdateDelivery(path, []byte(`{"name":"demo"`+fields+`}`), fixtureHash(current)); err != nil {
+						t.Fatalf("update to %q: %v", stage, err)
+					}
+				}
+				submit := func(kind, stage, body string) reviewCandidate {
+					t.Helper()
+					digest := fixtureHash([]byte(body))
+					fields := fmt.Sprintf(`,"documents":{%q:{"version":"v1","review_status":"awaiting_review","review_candidate":{"version":"v1","content_sha256":%q}}}`, kind, digest)
+					var checks map[string]any
+					if kind == "design" {
+						checks = designFixture(t, dir)["design_checks"].(map[string]any)
+						checks["document_sha256"] = digest
+						sealDesignFixture(t, checks)
+						raw, err := json.Marshal(checks)
+						if err != nil {
+							t.Fatal(err)
+						}
+						fields += `,"design_checks":` + string(raw)
+					}
+					if err := os.WriteFile(filepath.Join(dir, kind+".md"), []byte(body), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					update(stage, fields)
+					return reviewCandidate{Version: "v1", Path: snapshotPath(digest), Digest: digest}
+				}
+				update("analyzing_requirement", "")
+				if kind == "design" {
+					req := submit("requirement", "awaiting_requirement_review", "# Requirement\n")
+					update("requirement_confirmed", fmt.Sprintf(`,"documents":{"requirement":{"confirmed_version":"v1","review_status":"confirmed"}},"approvals":[{"id":"req","stage":"requirement","version":"v1","reviewer":"user","at":"2020-01-01T00:00:00Z","evidence":"confirmed","content_sha256":%q}]`, req.Digest))
+					update("designing", "")
+				}
+
+				stage := "awaiting_" + kind + "_review"
+				first := submit(kind, stage, "# Submitted A\n")
+				body := "# Submitted B\n"
+				want := submit(kind, "", body)
+				update("blocked", "")
+				switch scenario {
+				case "cleared":
+					update("", fmt.Sprintf(`,"documents":{%q:{"review_status":"revising","review_candidate":null}}`, kind))
+					want = reviewCandidate{}
+					update(stage, "")
+				case "not pending":
+					want = reviewCandidate{}
+					update(stage, fmt.Sprintf(`,"documents":{%q:{"review_status":"revising"}}`, kind))
+				case "resubmitted":
+					body = "# Submitted C\n"
+					want = submit(kind, stage, body)
+				default:
+					update(stage, "")
+				}
+
+				var saved struct{ History []DashboardEvent }
+				if err := readJSONFile(path, &saved); err != nil {
+					t.Fatal(err)
+				}
+				n := len(saved.History)
+				if original := saved.History[n-3]; original.To != stage || original.ReviewCandidate != first {
+					t.Fatalf("original review entry lost candidate A: %+v", original)
+				}
+				if resumed := saved.History[n-1]; resumed.From != "blocked" || resumed.To != stage || resumed.ReviewCandidate != want {
+					t.Fatalf("resumed review bound %+v, want %+v", resumed.ReviewCandidate, want)
+				}
+				if want.Path != "" {
+					if data, err := os.ReadFile(filepath.Join(dir, want.Path)); err != nil || string(data) != body {
+						t.Fatalf("wrong resumed snapshot: %q (%v)", data, err)
+					}
+				}
+			})
+		}
 	}
 }
 

@@ -69,14 +69,24 @@ func stageLabel(stage string) string {
 	return stage
 }
 
+func isWaitingStage(stage string) bool {
+	switch stage {
+	case "awaiting_requirement_review", "awaiting_design_review", "awaiting_confirmation", "awaiting_code_review":
+		return true
+	default:
+		return false
+	}
+}
+
 func stageTone(stage string) string {
+	if isWaitingStage(stage) {
+		return "waiting"
+	}
 	switch stage {
 	case "blocked":
 		return "blocked"
 	case "completed":
 		return "done"
-	case "awaiting_requirement_review", "awaiting_design_review", "awaiting_confirmation", "awaiting_code_review":
-		return "waiting"
 	case "requirement_confirmed", "design_confirmed", "repos_ready", "control_ready":
 		return "ready"
 	case "analyzing_requirement", "designing":
@@ -156,19 +166,22 @@ type metric struct {
 
 const (
 	allMetric = iota
-	activeMetric
+	waitingMetric
 	blockedMetric
 	completedMetric
 )
 
 func stageMetric(stage string) int {
+	if isWaitingStage(stage) {
+		return waitingMetric
+	}
 	switch stage {
 	case "blocked":
 		return blockedMetric
 	case "completed":
 		return completedMetric
 	default:
-		return activeMetric
+		return allMetric
 	}
 }
 
@@ -279,13 +292,15 @@ func (h *handler) overview(w http.ResponseWriter, r *http.Request, code int, for
 	for _, stage := range delivery_stage.KnownStages() {
 		page.Stages = append(page.Stages, option{stage, stageLabel(stage), slices.Contains(q.Stages, stage)})
 		group := stageMetric(stage)
-		stagesByMetric[group] = append(stagesByMetric[group], stage)
+		if group != allMetric {
+			stagesByMetric[group] = append(stagesByMetric[group], stage)
+		}
 	}
 	for group, item := range [...]struct {
 		id, label, tone string
 	}{
 		allMetric:       {"all", "全部需求", ""},
-		activeMetric:    {"active", "进行中需求", "active"},
+		waitingMetric:   {"waiting", "待确认或评审", "waiting"},
 		blockedMetric:   {"blocked", "阻塞中需求", "blocked"},
 		completedMetric: {"completed", "已结项需求", "done"},
 	} {
@@ -326,7 +341,9 @@ func (h *handler) overview(w http.ResponseWriter, r *http.Request, code int, for
 			continue
 		}
 		page.Metrics[allMetric].Count++
-		page.Metrics[stageMetric(row.Stage)].Count++
+		if group := stageMetric(row.Stage); group != allMetric {
+			page.Metrics[group].Count++
+		}
 		if q.Invalid || (len(q.Stages) != 0 && !slices.Contains(q.Stages, row.Stage)) {
 			continue
 		}

@@ -100,10 +100,10 @@ th[aria-sort="ascending"] .sort-asc,th[aria-sort="descending"] .sort-desc{color:
 }
 .stage-filters summary::marker{content:""}
 .stage-filters summary::-webkit-details-marker{display:none}
-.stage-filters summary{cursor:pointer;white-space:nowrap}
+.stage-filters summary{cursor:pointer;white-space:nowrap;max-inline-size:100%}
 .stage-filters summary svg{flex:none;color:var(--accent)}
 .stage-filters[open] summary,.stage-filters summary:active{background:var(--action-soft)}
-#stage-summary{padding:0 4px;border:1px solid var(--line);border-radius:4px;background:var(--white);color:var(--muted);font-size:.6875rem;font-variant-numeric:tabular-nums}
+#stage-summary{padding:0 4px;border:1px solid var(--line);border-radius:4px;background:var(--white);color:var(--muted);font-size:.6875rem;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis}
 .stage-panel{padding:10px;border:1px solid var(--line);border-radius:var(--radius);background:var(--white)}
 .stage-panel:not([popover]){margin-block-start:6px}
 .stage-panel[popover]{position:fixed;inset:0 auto auto 0;margin:0;inline-size:17rem;overflow:auto;color:var(--ink);box-shadow:var(--shadow-overlay)}
@@ -130,7 +130,7 @@ th[aria-sort="ascending"] .sort-asc,th[aria-sort="descending"] .sort-desc{color:
 .blocked,.tone-blocked{--signal:var(--red);--signal-bg:var(--rose)}
 .status{display:inline-flex;align-items:center;gap:5px;font-size:.75rem;font-weight:650;background:var(--signal-bg,var(--action-soft));padding:2px 8px;border:1px solid currentColor;border-color:color-mix(in srgb,currentColor 22%,transparent);border-radius:999px;white-space:nowrap;color:var(--signal,var(--muted))}
 .status::before{content:"";flex:none;width:5px;height:5px;border-radius:50%;background:currentColor}
-.metrics :is(.active,.blocked,.done){color:var(--signal)}
+.metrics :is(.waiting,.blocked,.done){color:var(--signal)}
 .notice{margin:12px 0;padding:9px 12px;background:var(--sand);color:var(--amber);border:1px solid #e6cc98;border-radius:var(--control-radius);overflow-wrap:anywhere}
 .import{width:min(100% - 28px,520px);max-height:calc(100dvh - 32px);padding:0;border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow-overlay);background:var(--white);color:var(--ink)}
 .import:modal{overscroll-behavior:contain}.import::backdrop{background:#18181b70;overflow:hidden;overscroll-behavior:contain}
