@@ -71,10 +71,9 @@ func InitJob(deliveryPath string, data []byte) (string, error) {
 	return job, err
 }
 
-// checkJobDestination preserves legacy graphs and rejects control paths outside the default location.
+// checkJobDestination requires the initial graph to live in the canonical control directory.
 func checkJobDestination(delivery, dir, job string, record deliveryRecord) error {
-	if registered := record.Control.jobPath(); registered != "" && relativeTo(filepath.Dir(delivery), registered) != job ||
-		record.Control.Directory != "" && relativeTo(filepath.Dir(delivery), record.Control.Directory) != dir {
+	if registered := record.Control.Job; registered != "" && relativeTo(filepath.Dir(delivery), registered) != job {
 		return fmt.Errorf("delivery already registers a different control path; use the existing task graph")
 	}
 	info, err := os.Lstat(dir)
@@ -83,13 +82,6 @@ func checkJobDestination(delivery, dir, job string, record deliveryRecord) error
 	}
 	if !info.IsDir() {
 		return fmt.Errorf("control directory %s must be a directory, not an alias", dir)
-	}
-	legacy := filepath.Join(dir, "project.json")
-	if _, err := os.Lstat(legacy); !errors.Is(err, os.ErrNotExist) {
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("legacy task graph %s already exists; use it instead", legacy)
 	}
 	return nil
 }
@@ -109,8 +101,11 @@ func normalizeJobJSON(data []byte) ([]byte, error) {
 }
 
 func (r deliveryRecord) checkControlGraph(project *Project) error {
-	if r.Name == "" || (r.Version != 0 && r.Version != 1) {
-		return fmt.Errorf("delivery has missing name or unsupported schema version")
+	if err := r.checkFormat(); err != nil {
+		return err
+	}
+	if r.Name == "" {
+		return fmt.Errorf("delivery is missing name")
 	}
 	if len(project.Tasks) == 0 {
 		return fmt.Errorf("task graph must contain a non-empty task list")

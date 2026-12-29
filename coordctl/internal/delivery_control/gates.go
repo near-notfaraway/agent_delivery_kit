@@ -27,6 +27,12 @@ func (s *Store) withTaskRecords(deliveryPath string, action func(*Store, deliver
 		if err := readJSONFile(deliveryPath, &record); err != nil {
 			return err
 		}
+		if err := record.checkFormat(); err != nil {
+			return fmt.Errorf("delivery %s: %w", deliveryPath, err)
+		}
+		if record.Status == "" {
+			return fmt.Errorf("delivery %s is missing status", deliveryPath)
+		}
 		registered, _ := locateProject(deliveryPath, "", record)
 		expected, err := os.Stat(registered)
 		if err != nil {
@@ -45,9 +51,6 @@ func (s *Store) withTaskRecords(deliveryPath string, action func(*Store, deliver
 			return err
 		}
 		store := NewStore(projectPath)
-		if record.Status == "" || (record.Version != 0 && record.Version != 1) {
-			return fmt.Errorf("delivery %s has missing status or unsupported schema version", deliveryPath)
-		}
 		record.deliveryPath = deliveryPath
 		return withLock(filepath.Join(filepath.Dir(projectPath), "decisions.jsonl"), func() error {
 			return withLock(projectPath, func() error {

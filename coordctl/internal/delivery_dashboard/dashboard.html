@@ -10,18 +10,21 @@
 {{define "metric-icon"}}<svg class="metric-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{{if eq . "all"}}<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8m-8 6h8"/>{{else}}<circle cx="12" cy="12" r="8"/>{{if eq . "waiting"}}<path d="M12 7.5V12l2.5 1.5"/>{{else if eq . "blocked"}}<path d="M12 8v4m0 4h.01"/>{{else}}<path d="m8.5 12 2.5 2.5 4.5-5"/>{{end}}{{end}}</svg>{{end}}
 {{define "overview"}}{{template "head" .}}
 <div class="overview-head"><h1>需求总览</h1>
-<button class="primary" type="button" id="import-open" aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>导入需求</button></div>
+{{if .CanImport}}<button class="primary" type="button" id="import-open" aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>导入需求</button>{{end}}</div>
 <section class="metrics" aria-label="需求统计" id="metrics">{{range .Metrics}}<a href="{{.URL}}" data-metric="{{.ID}}" {{if .Active}}aria-current="true"{{end}}><span class="{{.Tone}}">{{.Label}}</span><strong>{{.Count}}</strong>{{template "metric-icon" .ID}}</a>{{end}}</section>
 <div id="diagnostics">{{if .Issues}}<details class="notice" open><summary>读取与筛选诊断（{{len .Issues}}）</summary><ul>{{range .Issues}}<li>{{.}}</li>{{end}}</ul></details>{{end}}</div>
-<dialog class="import" id="import-dialog" aria-labelledby="import-title" {{if .OpenImport}}data-feedback{{end}}>
+{{if .CanImport}}<dialog class="import" id="import-dialog" aria-labelledby="import-title" {{if .OpenImport}}data-feedback{{end}}>
 <header class="panel-head"><h1 id="import-title">导入需求</h1><form method="dialog"><button class="close-detail" aria-label="关闭"><span aria-hidden="true">&times;</span></button></form></header>
 <form class="import-form" method="post" action="{{.Prefix}}sources">
 <input type="hidden" name="token" value="{{.Token}}">
 <fieldset><legend>目录类型</legend><label><input type="radio" name="kind" value="workspace" checked autofocus> 工作区目录</label><label><input type="radio" name="kind" value="requirement"> 单个需求目录</label></fieldset>
-<label for="source-path">本机绝对目录路径</label><input type="text" name="path" id="source-path" required maxlength="4096" aria-describedby="source-help" spellcheck="false" autocomplete="off" placeholder="/path/to/workspaces">
+<label for="source-path">本机绝对目录路径</label>
+<div class="source-path-row"><input type="text" name="path" id="source-path" required maxlength="4096" aria-describedby="source-help" spellcheck="false" autocomplete="off" placeholder="/path/to/workspaces">
+{{if .CanPickDirectory}}<button class="secondary" type="button" id="source-picker" data-url="{{.Prefix}}sources/pick">选择目录</button>{{end}}</div>
+{{if .CanPickDirectory}}<p class="muted" id="source-picker-status" role="status"></p>{{end}}
 <p class="muted" id="source-help">工作区只读取下一层需求；单个需求目录应直接包含 delivery.json。导入来源在本次运行中保留。</p>
 <button type="submit" class="primary">加入看板</button>{{if .Feedback}}<output class="notice">{{.Feedback}}</output>{{end}}
-</form></dialog>
+</form></dialog>{{end}}
 <section class="delivery-index" aria-label="查找需求">
 <search><form class="filters" id="overview-filters" method="get" action="{{.Prefix}}">
 <label class="visually-hidden" for="delivery-search">搜索需求</label><div class="search-field"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg><input id="delivery-search" name="q" type="search" value="{{.Query.Text}}" placeholder="搜索需求名、状态或事项"></div>

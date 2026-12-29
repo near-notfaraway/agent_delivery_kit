@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -187,7 +188,8 @@ func reviewPending(status string) bool {
 func bindDashboardApprovals(dir string, previous, next deliveryRecord, old, fields, oldDocs, changes map[string]json.RawMessage, now time.Time) error {
 	rawApprovals := array(fields["approvals"])
 	oldApprovals := make(map[string]json.RawMessage)
-	for _, raw := range array(old["approvals"]) {
+	priorApprovals := array(old["approvals"])
+	for _, raw := range priorApprovals {
 		oldApprovals[jsonString(object(raw)["id"])] = raw
 	}
 	ids := make(map[string]int)
@@ -224,6 +226,14 @@ func bindDashboardApprovals(dir string, previous, next deliveryRecord, old, fiel
 				if a.Stage == kind && jsonString(raw["document_snapshot"]) != "" {
 					return fmt.Errorf("document_snapshot is managed by delivery-update")
 				}
+				continue
+			}
+			// Retain an unchanged historical fact without treating it as a new snapshot-bound approval.
+			index := slices.IndexFunc(priorApprovals, func(saved json.RawMessage) bool {
+				return sameHistory([]json.RawMessage{saved}, []json.RawMessage{rawApprovals[i]})
+			})
+			if index >= 0 {
+				priorApprovals = slices.Delete(priorApprovals, index, index+1)
 				continue
 			}
 			if a.ID == "" || ids[a.ID] != 1 || !confirmed || a.Version != doc.Version ||

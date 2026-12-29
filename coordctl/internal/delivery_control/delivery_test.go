@@ -3,7 +3,6 @@ package delivery_control
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,7 +29,7 @@ func TestDeliveryCreationSuppliesDefaults(t *testing.T) {
 	if err := readJSONFile(path, &saved); err != nil {
 		t.Fatal(err)
 	}
-	if saved.Version != 1 || saved.Status != "init" || saved.Name != "demo" ||
+	if saved.Version != 2 || saved.Status != "init" || saved.Name != "demo" ||
 		saved.Documents["requirement"].Path != "custom.md" || saved.Documents["design"].Path != "design.md" ||
 		saved.Documents["requirement"].ReviewStatus != "not_started" || saved.Documents["design"].ReviewStatus != "not_started" ||
 		len(saved.History) != 1 || saved.CreatedAt == "" || saved.CreatedAt != saved.UpdatedAt || saved.CreatedAt != saved.History[0].At {
@@ -48,17 +47,30 @@ func TestDeliveryCreationSuppliesDefaults(t *testing.T) {
 			t.Fatalf("invalid creation wrote a record: %v", err)
 		}
 	}
-	legacy := filepath.Join(dir, "legacy.json")
-	before := []byte(`{"name":"legacy","status":"init"}`)
-	if err := os.WriteFile(legacy, before, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := UpdateDelivery(legacy, []byte(`{"name":"updated"}`), fixtureHash(before)); err != nil {
-		t.Fatal(err)
-	}
-	var record map[string]json.RawMessage
-	if err := readJSONFile(legacy, &record); err != nil || len(record) != 2 || string(record["name"]) != `"updated"` {
-		t.Fatalf("legacy update applied creation defaults: %v (%v)", record, err)
+}
+
+func TestDeliveryRejectsObsoleteFormats(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "delivery.json")
+	read := func(rel string) ([]byte, error) { return os.ReadFile(filepath.Join(dir, rel)) }
+	for _, header := range []string{``, `"schema_version":1,`, `"schema_version":1,"dashboard_format":2,`, `"schema_version":2,"dashboard_format":null,`} {
+		initial := []byte(`{` + header + `"status":"init","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","history":[{"id":"s0","from":null,"to":"init","at":"2026-01-01T00:00:00Z"}],"activities":[]}`)
+		if err := os.WriteFile(path, initial, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadDeliveryStatus(path, ""); err == nil {
+			t.Errorf("status accepted obsolete header %q", header)
+		}
+		if _, err := ReadDashboard(dir, read, false); err == nil {
+			t.Errorf("dashboard accepted obsolete header %q", header)
+		}
+		if err := UpdateDelivery(path, []byte(`{"name":"must not persist"}`), fixtureHash(initial)); err == nil {
+			t.Errorf("update accepted obsolete header %q", header)
+		}
+		after, err := read("delivery.json")
+		if err != nil || !bytes.Equal(after, initial) {
+			t.Fatalf("rejected update rewrote delivery: %s (%v)", after, err)
+		}
 	}
 }
 
@@ -66,7 +78,7 @@ func TestDeliveryCreationSuppliesDefaults(t *testing.T) {
 func TestDeliveryUpdateWaitsForCanonicalLock(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "delivery.json")
-	initial := []byte(`{"status":"init"}`)
+	initial := []byte(`{"schema_version":2,"status":"init"}`)
 	if err := os.WriteFile(path, initial, 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -8,7 +8,6 @@ import (
 var (
 	requirementRollback = []string{"analyzing_requirement"}
 	documentRollbacks   = []string{"analyzing_requirement", "designing"}
-	legacyEdges         = map[string]transition{"developing": {}, "verifying": {}}
 )
 
 // lifecycle lists allowed destinations and their checks for each stage.
@@ -28,9 +27,6 @@ var lifecycle = definitions{
 	"verifying":                   {edges: map[string]transition{"completed": {}, "developing": {}}, suspendable: true, designProtected: true, rollbacks: documentRollbacks, expectsGraph: true, enter: []Check{SameTaskGraph, TerminalTaskGraph}, onControlChange: []Check{SameTaskGraph}},
 	"completed":                   {edges: map[string]transition{"developing": {checks: []Check{ActiveCorrection}}, "verifying": {checks: []Check{ActiveCorrection}}}, designProtected: true, expectsGraph: true, enter: []Check{FinalValidationRound, SameTaskGraph, TerminalTaskGraph, CloseoutRecords}},
 	"blocked":                     {},
-	"awaiting_confirmation":       {edges: legacyEdges, suspendable: true, rollbacks: documentRollbacks},
-	"awaiting_code_review":        {edges: legacyEdges, suspendable: true, designProtected: true, rollbacks: documentRollbacks},
-	"releasing":                   {edges: legacyEdges, suspendable: true, designProtected: true, rollbacks: documentRollbacks},
 }
 
 // AllowsTaskWrites reports whether ordinary task writes are allowed in stage.
@@ -38,6 +34,22 @@ func AllowsTaskWrites(stage string) bool { return lifecycle[stage].taskWrites }
 
 // KnownStages returns the identifiers accepted by the lifecycle.
 func KnownStages() []string { return slices.Sorted(maps.Keys(lifecycle)) }
+
+// IsCurrentStage reports whether a name belongs to the current lifecycle.
+func IsCurrentStage(stage string) bool {
+	_, ok := lifecycle[stage]
+	return ok
+}
+
+// IsRecordedStage accepts retired stage names only for reading historical events.
+func IsRecordedStage(stage string) bool {
+	switch stage {
+	case "awaiting_confirmation", "awaiting_code_review", "releasing":
+		return true
+	default:
+		return IsCurrentStage(stage)
+	}
+}
 
 // AllowsJobInit reports whether the initial graph can be created in stage.
 func AllowsJobInit(stage string) bool { return lifecycle[stage].initGraph }

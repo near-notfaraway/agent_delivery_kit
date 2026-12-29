@@ -15,6 +15,32 @@ import (
 
 // Task command flags and output.
 
+func TestStatusUsesOnlyCanonicalTaskGraphLocation(t *testing.T) {
+	dir := t.TempDir()
+	control := filepath.Join(dir, "control")
+	if err := os.Mkdir(control, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := filepath.Join(control, "project.json")
+	writeFixtureFile(t, old, `{"name":"demo","version":1,"tasks":[]}`)
+	path := filepath.Join(dir, "delivery.json")
+	writeFixtureFile(t, path, `{"schema_version":2,"name":"demo","status":"developing","control":{"project":"control/project.json","directory":"control"}}`)
+	var out, stderr bytes.Buffer
+	if code := run([]string{"status", "--delivery", path}, &out, &stderr); code != 0 {
+		t.Fatalf("status: %d: %s", code, &stderr)
+	}
+	var status map[string]json.RawMessage
+	if err := json.Unmarshal(out.Bytes(), &status); err != nil || status["project"] != nil ||
+		!strings.Contains(string(status["job"]), "/control/job.json") ||
+		!strings.Contains(string(status["graph_issues"]), "missing_project") {
+		t.Fatalf("status used a retired task graph location or output field: %s (%v)", &out, err)
+	}
+	stderr.Reset()
+	if code := run([]string{"summary", "--project", old}, &out, &stderr); code != 2 || !strings.Contains(stderr.String(), "flag provided but not defined") {
+		t.Fatalf("obsolete --project accepted: %d %s", code, &stderr)
+	}
+}
+
 func TestRunClaimAndSummary(t *testing.T) {
 	dir := t.TempDir()
 	projectPath := filepath.Join(dir, "project.json")
@@ -31,7 +57,7 @@ func TestRunClaimAndSummary(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"claim", "--project", projectPath, "--delivery", writeTaskDeliveryFixture(t, projectPath), "--task", "T1", "--owner", "api-agent"}, &stdout, &stderr); code != 0 {
+	if code := run([]string{"claim", "--job", projectPath, "--delivery", writeTaskDeliveryFixture(t, projectPath), "--task", "T1", "--owner", "api-agent"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("claim exit = %d, stderr = %q", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "claimed T1") {
@@ -40,7 +66,7 @@ func TestRunClaimAndSummary(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
-	if code := run([]string{"summary", "--project", projectPath}, &stdout, &stderr); code != 0 {
+	if code := run([]string{"summary", "--job", projectPath}, &stdout, &stderr); code != 0 {
 		t.Fatalf("summary exit = %d, stderr = %q", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), `"claimed": 1`) || !strings.Contains(stdout.String(), `"pending": 1`) {
@@ -50,7 +76,7 @@ func TestRunClaimAndSummary(t *testing.T) {
 
 func TestRunCompleteRequiresEvidenceFlags(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"complete", "--project", "project.json", "--task", "T1", "--owner", "agent"}, &stdout, &stderr)
+	code := run([]string{"complete", "--job", "job.json", "--task", "T1", "--owner", "agent"}, &stdout, &stderr)
 	if code == 0 {
 		t.Fatalf("complete exit = 0, want failure")
 	}
@@ -75,7 +101,7 @@ func TestRunContextPrintsUpstreamHandoff(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"context", "--project", projectPath, "--task", "T2"}, &stdout, &stderr); code != 0 {
+	if code := run([]string{"context", "--job", projectPath, "--task", "T2"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("context exit = %d, stderr = %q", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "Item schema v1") {
@@ -92,13 +118,13 @@ func TestRunSkipAndDecision(t *testing.T) {
 	}
 
 	var stdout, stderr bytes.Buffer
-	if code := run([]string{"skip", "--project", projectPath, "--delivery", writeTaskDeliveryFixture(t, projectPath), "--task", "T1", "--reason", "not required by v1"}, &stdout, &stderr); code != 0 {
+	if code := run([]string{"skip", "--job", projectPath, "--delivery", writeTaskDeliveryFixture(t, projectPath), "--task", "T1", "--reason", "not required by v1"}, &stdout, &stderr); code != 0 {
 		t.Fatalf("skip exit = %d, stderr = %q", code, stderr.String())
 	}
 
 	stdout.Reset()
 	stderr.Reset()
-	args := []string{"decide", "--project", projectPath, "--delivery", filepath.Join(dir, "delivery.json"), "--id", "D1", "--task", "T1", "--original", "generate SDK", "--problem", "no public client", "--choice", "skip SDK", "--needs-approval"}
+	args := []string{"decide", "--job", projectPath, "--delivery", filepath.Join(dir, "delivery.json"), "--id", "D1", "--task", "T1", "--original", "generate SDK", "--problem", "no public client", "--choice", "skip SDK", "--needs-approval"}
 	if code := run(args, &stdout, &stderr); code != 0 {
 		t.Fatalf("decide exit = %d, stderr = %q", code, stderr.String())
 	}
@@ -129,9 +155,9 @@ func TestTaskCommandsEnforceDeliveryConditions(t *testing.T) {
 				{"id":"task","repo":%q,"status":%q,"owner":"writer"},
 				{"id":"independent","repo":%q,"status":"pending"}]}`, repo, state, dir)
 			writeFixtureFile(t, project, initial)
-			writeFixtureFile(t, delivery, withDesignGate(t, dir, `{"schema_version":1,"name":"demo","status":"developing","control":{"project":"project.json"}}`))
+			writeFixtureFile(t, delivery, withDesignGate(t, dir, `{"name":"demo","status":"developing","control":{"job":"project.json"}}`))
 			writeFixtureFile(t, filepath.Join(dir, "decisions.jsonl"), "{\"id\":\"D1\",\"task_id\":\"task\",\"needs_approval\":true}\n")
-			args := []string{operation, "--project", project, "--task", "task"}
+			args := []string{operation, "--job", project, "--task", "task"}
 			switch operation {
 			case "claim":
 				args = append(args, "--owner", "writer")
@@ -155,11 +181,11 @@ func TestTaskCommandsEnforceDeliveryConditions(t *testing.T) {
 			}
 			if operation == "claim" {
 				stderr.Reset()
-				if code := run([]string{"claim", "--project", project, "--delivery", delivery, "--task", "independent", "--owner", "other"}, &out, &stderr); code != 0 {
+				if code := run([]string{"claim", "--job", project, "--delivery", delivery, "--task", "independent", "--owner", "other"}, &out, &stderr); code != 0 {
 					t.Fatalf("independent task blocked: %s", &stderr)
 				}
 			}
-			writeFixtureFile(t, delivery, withDesignGate(t, dir, `{"schema_version":1,"name":"demo","status":"developing","control":{"project":"project.json"},
+			writeFixtureFile(t, delivery, withDesignGate(t, dir, `{"name":"demo","status":"developing","control":{"job":"project.json"},
 				"approvals":[{"id":"A1","decision_id":"D1","reviewer":"user","at":"today","evidence":"review.md"}]}`))
 			stderr.Reset()
 			if code := run(args, &out, &stderr); code != 0 {
@@ -189,14 +215,14 @@ func TestClaimChecksCurrentUpstreamRevision(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writeFixtureFile(t, project, initial)
-			writeFixtureFile(t, delivery, withDesignGate(t, dir, `{"name":"demo","status":"developing","control":{"project":"project.json"}`+tc.extra+`}`))
+			writeFixtureFile(t, delivery, withDesignGate(t, dir, `{"name":"demo","status":"developing","control":{"job":"project.json"}`+tc.extra+`}`))
 			log := ""
 			if tc.name == "upstream decision" {
 				log = "{\"id\":\"D1\",\"task_id\":\"upstream\",\"needs_approval\":true}\n"
 			}
 			writeFixtureFile(t, filepath.Join(dir, "decisions.jsonl"), log)
 			var out, stderr bytes.Buffer
-			code := run([]string{"claim", "--project", project, "--delivery", delivery, "--task", "downstream", "--owner", "writer"}, &out, &stderr)
+			code := run([]string{"claim", "--job", project, "--delivery", delivery, "--task", "downstream", "--owner", "writer"}, &out, &stderr)
 			want := 1
 			if tc.allowed {
 				want = 0
@@ -219,11 +245,11 @@ func TestCompleteRejectsInvalidCommit(t *testing.T) {
 	delivery := filepath.Join(dir, "delivery.json")
 	initial := fmt.Sprintf(`{"version":1,"name":"demo","tasks":[{"id":"task","repo":%q,"status":"claimed","owner":"writer"},
 		{"id":"downstream","repo":%q,"status":"pending","depends_on":["task"]}]}`, repo, dir)
-	writeFixtureFile(t, delivery, withDesignGate(t, dir, `{"name":"demo","status":"developing","control":{"project":"project.json"}}`))
+	writeFixtureFile(t, delivery, withDesignGate(t, dir, `{"name":"demo","status":"developing","control":{"job":"project.json"}}`))
 	for _, revision := range []string{"abc123", strings.Repeat("1", 40), commit} {
 		writeFixtureFile(t, project, initial)
 		var out, stderr bytes.Buffer
-		code := run([]string{"complete", "--project", project, "--delivery", delivery, "--task", "task", "--owner", "writer",
+		code := run([]string{"complete", "--job", project, "--delivery", delivery, "--task", "task", "--owner", "writer",
 			"--commit", revision, "--validation", "passed", "--handoff", "contract"}, &out, &stderr)
 		want := 1
 		if revision == commit {
@@ -248,9 +274,9 @@ func TestTaskCommandRejectsUnrelatedDelivery(t *testing.T) {
 	writeFixtureFile(t, project, initial)
 	writeFixtureFile(t, other, initial)
 	delivery := filepath.Join(dir, "delivery.json")
-	writeFixtureFile(t, delivery, `{"name":"demo","status":"developing","control":{"project":"other.json"}}`)
+	writeFixtureFile(t, delivery, `{"schema_version":2,"name":"demo","status":"developing","control":{"job":"other.json"}}`)
 	var out, stderr bytes.Buffer
-	if code := run([]string{"claim", "--project", project, "--delivery", delivery, "--task", "task", "--owner", "writer"}, &out, &stderr); code != 1 {
+	if code := run([]string{"claim", "--job", project, "--delivery", delivery, "--task", "task", "--owner", "writer"}, &out, &stderr); code != 1 {
 		t.Fatalf("unrelated delivery exit = %d: %s", code, &stderr)
 	}
 	if readFixtureFile(t, project) != initial {
@@ -271,12 +297,12 @@ func TestDecisionThroughProjectAliasUsesTheRegisteredLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out, stderr bytes.Buffer
-	if code := run([]string{"decide", "--project", alias, "--delivery", delivery, "--id", "D1", "--task", "task", "--original", "old",
+	if code := run([]string{"decide", "--job", alias, "--delivery", delivery, "--id", "D1", "--task", "task", "--original", "old",
 		"--problem", "change", "--choice", "new", "--needs-approval"}, &out, &stderr); code != 0 {
 		t.Fatalf("record decision through alias: %s", &stderr)
 	}
 	stderr.Reset()
-	if code := run([]string{"claim", "--project", project, "--delivery", delivery, "--task", "task", "--owner", "writer"}, &out, &stderr); code != 1 {
+	if code := run([]string{"claim", "--job", project, "--delivery", delivery, "--task", "task", "--owner", "writer"}, &out, &stderr); code != 1 {
 		t.Fatalf("alias decision bypassed gate: exit = %d: %s", code, &stderr)
 	}
 	if readFixtureFile(t, project) != initial {
@@ -298,7 +324,7 @@ func TestTaskCommandsShareDeferredBlockerSemantics(t *testing.T) {
 				initial := fmt.Sprintf(`{"version":1,"name":"demo","tasks":[{"id":"task","repo":%q,"status":%q,"owner":"writer"}]}`, repo, state)
 				writeFixtureFile(t, project, initial)
 				var record map[string]any
-				input := withDesignGate(t, dir, `{"name":"demo","status":"developing","control":{"project":"project.json"}}`)
+				input := withDesignGate(t, dir, `{"name":"demo","status":"developing","control":{"job":"project.json"}}`)
 				if err := json.Unmarshal([]byte(input), &record); err != nil {
 					t.Fatal(err)
 				}
@@ -332,7 +358,7 @@ func TestTaskCommandsShareDeferredBlockerSemantics(t *testing.T) {
 				if (len(status.Ready) == 1) != (allowed && state == "pending") {
 					t.Fatalf("unexpected ready tasks: %+v", status.Ready)
 				}
-				args := []string{operation, "--project", project, "--delivery", delivery, "--task", "task"}
+				args := []string{operation, "--job", project, "--delivery", delivery, "--task", "task"}
 				switch operation {
 				case "claim":
 					args = append(args, "--owner", "writer")
@@ -365,14 +391,25 @@ func TestJobInitAndControlReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := filepath.Join(controlDir, "job.json")
-	legacy := filepath.Join(controlDir, "project.json")
-	seed := withDesignGate(t, dir, fmt.Sprintf(`{"name":"demo","status":"preparing_control","repositories":[{"worktree":%q}]}`, repo))
+	seed := withDesignGate(t, dir, fmt.Sprintf(`{"schema_version":2,"name":"demo","status":"preparing_control","repositories":[{"worktree":%q}],"activities":[],
+"created_at":"2020-01-01T00:00:00Z","updated_at":"2020-01-01T00:01:00Z","history":[
+{"id":"s0","from":null,"to":"init","at":"2020-01-01T00:00:00Z"},
+{"id":"s1","from":"init","to":"preparing_control","at":"2020-01-01T00:01:00Z"}]}`, repo))
 	writeFixtureFile(t, delivery, seed)
 	ready := []string{"delivery-update", "--delivery", delivery, "--patch", patch}
 	advance := func(t *testing.T, field, graph string) []string {
 		t.Helper()
-		writeFixtureFile(t, patch, fmt.Sprintf(`{"status":"control_ready","control":{%q:%q},"history":[{"reason":"Activate graph","evidence":"fixture"}]}`, field, graph))
-		return append(ready, "--expected-sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(readFixtureFile(t, delivery)))))
+		data := []byte(readFixtureFile(t, delivery))
+		var record struct{ History []json.RawMessage }
+		if err := json.Unmarshal(data, &record); err != nil {
+			t.Fatal(err)
+		}
+		history, err := json.Marshal(append(record.History, json.RawMessage(`{"reason":"Activate graph","evidence":"fixture"}`)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFixtureFile(t, patch, fmt.Sprintf(`{"status":"control_ready","control":{%q:%q},"history":%s}`, field, graph, history))
+		return append(ready, "--expected-sha256", fmt.Sprintf("%x", sha256.Sum256(data)))
 	}
 	init := []string{"job-init", "--delivery", delivery, "--job-file", candidate}
 	check := func(t *testing.T, args []string, code int, message string) {
@@ -406,14 +443,19 @@ func TestJobInitAndControlReady(t *testing.T) {
 			}
 		}
 	})
-	t.Run("does not create a second graph beside a legacy graph", func(t *testing.T) {
+	t.Run("does not overwrite a different registered graph location", func(t *testing.T) {
 		writeFixtureFile(t, candidate, valid)
-		writeFixtureFile(t, legacy, valid)
-		check(t, init, 1, "project.json")
-		check(t, advance(t, "project", "control/project.json"), 0, "")
-		if err := os.Remove(legacy); err != nil {
+		var record map[string]any
+		if err := json.Unmarshal([]byte(seed), &record); err != nil {
 			t.Fatal(err)
 		}
+		record["control"] = map[string]string{"job": "other/job.json"}
+		data, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFixtureFile(t, delivery, string(data))
+		check(t, init, 1, "different control path")
 		writeFixtureFile(t, delivery, seed)
 	})
 	t.Run("serializes competing initialization and supports retry", func(t *testing.T) {
@@ -468,8 +510,8 @@ func TestJobInitAndControlReady(t *testing.T) {
 			t.Fatal(err)
 		}
 		var status map[string]any
-		if err := json.Unmarshal(out.Bytes(), &status); err != nil || status["job"] != resolvedJob || status["project"] != resolvedJob {
-			t.Fatalf("status must expose the registered job and legacy alias: %s (%v)", &out, err)
+		if err := json.Unmarshal(out.Bytes(), &status); err != nil || status["job"] != resolvedJob || status["project"] != nil {
+			t.Fatalf("status must expose only the registered job: %s (%v)", &out, err)
 		}
 		check(t, []string{"claim", "--delivery", delivery, "--job", job, "--task", "T1", "--owner", "writer"}, 0, "")
 		check(t, init, 1, "preparing_control")
@@ -485,11 +527,11 @@ func TestTaskAddPreservesActiveGraph(t *testing.T) {
 	taskFile := filepath.Join(dir, "task.json")
 	oldTask := fmt.Sprintf(`{"id":"existing","repo":%q,"status":"claimed","owner":"writer","depends_on":[],"extension":true}`, repo)
 	writeFixtureFile(t, project, `{"version":1,"name":"demo","tasks":[`+oldTask+`]}`)
-	record := fmt.Sprintf(`{"name":"demo","status":"developing","control":{"project":"project.json"},"repositories":[{"worktree":%q}]}`, repo)
+	record := fmt.Sprintf(`{"schema_version":2,"name":"demo","status":"developing","control":{"job":"project.json"},"repositories":[{"worktree":%q}]}`, repo)
 	writeFixtureFile(t, delivery, record)
 	const decision = "{\"id\":\"D1\",\"task_id\":\"existing\",\"needs_approval\":true}\n"
 	writeFixtureFile(t, decisions, decision)
-	args := []string{"task-add", "--project", project, "--delivery", delivery, "--task-file", taskFile}
+	args := []string{"task-add", "--job", project, "--delivery", delivery, "--task-file", taskFile}
 	spec := func(id, worktree, dependency, state string) string {
 		return fmt.Sprintf(`{"id":%q,"repo":%q,"status":%q,"depends_on":[%q]}`, id, worktree, state, dependency)
 	}
@@ -733,7 +775,7 @@ func TestDeliveryUpdateValidatesInput(t *testing.T) {
 func TestDeliveryUpdateMergePatch(t *testing.T) {
 	dir := t.TempDir()
 	delivery, patch := filepath.Join(dir, "delivery.json"), filepath.Join(dir, "patch.json")
-	initial := `{"status":"init","remove":1,"nested":{"keep":true,"remove":1},"ext_list":[{"id":"old"}],"scalar":1}`
+	initial := `{"schema_version":2,"status":"init","remove":1,"nested":{"keep":true,"remove":1},"ext_list":[{"id":"old"}],"scalar":1}`
 	writeFixtureFile(t, delivery, initial)
 	writeFixtureFile(t, patch, `{"remove":null,"nested":{"remove":null,"new":2},"ext_list":[{"id":"old"},{"id":"new"}],"scalar":{"added":true}}`)
 	var out, stderr bytes.Buffer
@@ -765,7 +807,7 @@ func TestDeliveryUpdateMergePatch(t *testing.T) {
 func TestDesignGateCLIRejectsAdvancementWithoutEvidence(t *testing.T) {
 	dir := t.TempDir()
 	delivery, patch := filepath.Join(dir, "delivery.json"), filepath.Join(dir, "patch.json")
-	initial := `{"status":"designing","documents":{"design":{"version":"v1","review_status":"revising"}}}`
+	initial := `{"schema_version":2,"status":"designing","documents":{"design":{"version":"v1","review_status":"revising"}}}`
 	writeFixtureFile(t, delivery, initial)
 	writeFixtureFile(t, patch, `{"status":"awaiting_design_review"}`)
 	var out, stderr bytes.Buffer
@@ -790,8 +832,8 @@ func correctionFixture(t *testing.T) (delivery, commit, original string) {
 	commit = strings.TrimSpace(string(out))
 	delivery = filepath.Join(dir, "delivery.json")
 	writeFixtureFile(t, delivery, fmt.Sprintf(`{
-		"status":"verifying","branch":"dev-demo","extension":9007199254740993,
-		"repositories":[{"repo":"api","worktree":%q,"delivery_commit":%q,"extension":9007199254740993}],
+		"schema_version":2,"status":"verifying","branch":"dev-demo","extension":9007199254740993,
+		"repositories":[{"alias":"api","worktree":%q,"delivery_commit":%q,"extension":9007199254740993}],
 		"corrections":[{"id":"C1","task_id":"api","repo":"api","original_task_commit":%q,"parent_commit":%q,
 			"commit":null,"review":"review.md","validation":"validation.md","approval_id":"A1","extension":9007199254740993}],
 		"approvals":[{"id":"A1","correction_id":"C1","reviewer":"user","at":"today","evidence":"approval.md"}],
@@ -867,8 +909,8 @@ func TestStatusResumesWithCurrentApprovedRevision(t *testing.T) {
 	writeFixtureFile(t, logPath, log)
 	deliveryPath := filepath.Join(dir, "delivery.json")
 	delivery := func(pointer, corrections, approvals string) string {
-		return fmt.Sprintf(`{"schema_version":1,"name":"demo","status":"developing",
-		  "control":{"project":"legacy-control/graph.json"},
+		return fmt.Sprintf(`{"schema_version":2,"name":"demo","status":"developing",
+		  "control":{"job":"legacy-control/graph.json"},
 		  "repositories":[{"alias":"api","worktree":%q,"delivery_commit":%q}],
 		  "blockers":[{"id":"B1","reason":"fixed","resolved_at":"yesterday"},{"id":"B2","reason":"verify target"}],
 		  "corrections":%s,"approvals":%s}`, repo, pointer, corrections, approvals)
@@ -933,7 +975,7 @@ func TestStatusResumesWithCurrentApprovedRevision(t *testing.T) {
 func TestStatusReportsGraphIssuesAndSupportsEarlyDelivery(t *testing.T) {
 	dir := t.TempDir()
 	delivery := filepath.Join(dir, "delivery.json")
-	writeFixtureFile(t, delivery, `{"name":"demo","status":"awaiting_design_review","documents":{"design":{"version":"v2","review_status":"awaiting_review"}}}`)
+	writeFixtureFile(t, delivery, `{"schema_version":2,"name":"demo","status":"awaiting_design_review","documents":{"design":{"version":"v2","review_status":"awaiting_review"}}}`)
 	status := readStatusOutput(t, "--delivery", delivery)
 	if status.Stage != "awaiting_design_review" || len(status.Ready) != 0 || len(status.PendingDocuments) != 1 || len(status.GraphIssues) != 0 {
 		t.Fatalf("unexpected status before task graph creation: %+v", status)
@@ -944,7 +986,7 @@ func TestStatusReportsGraphIssuesAndSupportsEarlyDelivery(t *testing.T) {
 		{"id":"b","repo":%q,"status":"pending","depends_on":["a"]},
 		{"id":"b","repo":"relative","status":"pending"},
 		{"id":"independent","repo":%q,"status":"pending"}]}`, dir, dir, dir))
-	status = readStatusOutput(t, "--delivery", delivery, "--project", project)
+	status = readStatusOutput(t, "--delivery", delivery, "--job", project)
 	if len(status.Ready) != 0 {
 		t.Fatalf("invalid graph exposes ready tasks: %v", status.Ready)
 	}

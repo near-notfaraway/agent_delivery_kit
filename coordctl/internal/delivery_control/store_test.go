@@ -117,7 +117,7 @@ func TestClaimWaitsForRecordLocks(t *testing.T) {
 			if err := os.WriteFile(log, []byte("{\"id\":\"D1\",\"task_id\":\"task\",\"needs_approval\":true}\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(delivery, []byte(`{"name":"demo","status":"developing","control":{"project":"project.json"},
+			if err := os.WriteFile(delivery, []byte(`{"schema_version":2,"name":"demo","status":"developing","control":{"job":"project.json"},
 				"approvals":[{"decision_id":"D1","reviewer":"user","at":"today","evidence":"review.md"}]}`), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -142,7 +142,7 @@ func TestClaimWaitsForRecordLocks(t *testing.T) {
 			case <-time.After(100 * time.Millisecond):
 			}
 			if held == "delivery.json" {
-				if err := os.WriteFile(delivery, []byte(`{"name":"demo","status":"developing","control":{"project":"project.json"}}`), 0o600); err != nil {
+				if err := os.WriteFile(delivery, []byte(`{"schema_version":2,"name":"demo","status":"developing","control":{"job":"project.json"}}`), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			} else if err := os.WriteFile(log, []byte("{\"id\":\"D2\",\"task_id\":\"task\",\"needs_approval\":true}\n"), 0o600); err != nil {
@@ -297,7 +297,7 @@ func TestAddDecisionAppendsDurableRecord(t *testing.T) {
 		NeedsApproval: true,
 	}
 	deliveryPath := filepath.Join(dir, "delivery.json")
-	if err := os.WriteFile(deliveryPath, []byte(`{"name":"demo","status":"developing","control":{"project":"project.json"}}`), 0o600); err != nil {
+	if err := os.WriteFile(deliveryPath, []byte(`{"schema_version":2,"name":"demo","status":"developing","control":{"job":"project.json"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.AddDecision(decision, deliveryPath); err != nil {
@@ -409,7 +409,7 @@ func taskDelivery(t *testing.T, project string) string {
 	path := filepath.Join(filepath.Dir(project), "delivery.json")
 	record := designFixture(t, filepath.Dir(project))
 	record["status"] = "developing"
-	record["control"] = map[string]string{"project": project}
+	record["control"] = map[string]string{"job": project}
 	data, err := json.Marshal(record)
 	if err != nil {
 		t.Fatal(err)

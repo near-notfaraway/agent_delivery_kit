@@ -207,10 +207,10 @@ func parseOverviewQuery(values url.Values) overviewQuery {
 		}
 	}
 	slices.Sort(q.Stages)
-	if q.Sort != "created" && q.Sort != "updated" {
-		q.Sort = "priority"
+	if q.Sort != "created" && q.Sort != "updated" && q.Sort != "priority" {
+		q.Sort = "updated"
 	}
-	if q.Direction != "asc" {
+	if q.Direction != "asc" || q.Sort == "priority" {
 		q.Direction = "desc"
 	}
 	return q
@@ -221,7 +221,7 @@ func (q overviewQuery) values() url.Values {
 	if q.Text != "" {
 		v.Set("q", q.Text)
 	}
-	if q.Sort != "priority" {
+	if q.Sort != "updated" || q.Direction != "desc" {
 		v.Set("sort", q.Sort)
 		v.Set("dir", q.Direction)
 	}
@@ -253,6 +253,8 @@ func (q overviewQuery) sortURL(prefix, field string) string {
 type overviewPage struct {
 	Prefix                             string // Session root.
 	Token                              string // Source form token.
+	CanImport                          bool   // Whether this response can offer source registration.
+	CanPickDirectory                   bool   // Whether native directory selection is available.
 	Query                              overviewQuery
 	Stages                             []option // State filter options.
 	CreatedSort, UpdatedSort, ClearURL string
@@ -274,7 +276,7 @@ func (h *handler) overview(w http.ResponseWriter, r *http.Request, code int, for
 	if r.Method != http.MethodGet {
 		q.Page = 1 // Import feedback renders the first page.
 	}
-	page := overviewPage{Prefix: h.prefix, Token: h.token, Query: q, Issues: issues, Feedback: formError, OpenImport: formError != "",
+	page := overviewPage{Prefix: h.prefix, Token: h.token, CanImport: canImportSources(r), CanPickDirectory: h.directoryPicker != nil, Query: q, Issues: issues, Feedback: formError, OpenImport: formError != "",
 		CreatedSort: q.sortURL(h.prefix, "created"), UpdatedSort: q.sortURL(h.prefix, "updated")}
 	page.SortLabel = "待处理优先"
 	if q.Sort != "priority" {

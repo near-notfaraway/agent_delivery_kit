@@ -40,13 +40,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if err := flags.Parse(args[1:]); err != nil {
 			return 2
 		}
-		if *delivery == "" || *expected == "" || flags.NArg() != 0 ||
-			(*patchPath == "" && (*correction == "" || *commit == "" || *activityPath != "")) ||
-			(*patchPath != "" && (*correction != "" || *commit != "" || *pushEvidence != "")) {
+		patchMode := *patchPath != "" && *correction == "" && *commit == "" && *pushEvidence == ""
+		correctionMode := *correction != "" && *commit != "" && *patchPath == "" && *activityPath == ""
+		if *delivery == "" || *expected == "" || flags.NArg() != 0 || !(patchMode || correctionMode) {
 			fmt.Fprintln(stderr, "usage: coordctl delivery-update --delivery <path> --expected-sha256 <digest|absent> (--patch <path> [--activity-file <path>] | --correction <id> --commit <sha> [--push-evidence <path>])")
 			return 2
 		}
-		if *correction != "" {
+		if correctionMode {
 			if err := delivery_control.UpdateDeliveryCorrection(*delivery, *correction, *commit, *pushEvidence, *expected); err != nil {
 				fmt.Fprintln(stderr, err)
 				return 1
@@ -316,9 +316,7 @@ func runDashboard(args []string, stdout, stderr io.Writer) int {
 }
 
 func jobFlag(flags *flag.FlagSet) *string {
-	job := flags.String("job", "", "path to task graph JSON")
-	flags.StringVar(job, "project", "", "legacy alias for -job")
-	return job
+	return flags.String("job", "", "path to task graph JSON")
 }
 
 func writeJSON(value any, stdout, stderr io.Writer) int {

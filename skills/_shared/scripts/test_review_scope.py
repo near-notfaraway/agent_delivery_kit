@@ -176,7 +176,7 @@ class ReviewScopeTest(ReviewEvidenceFixture):
             id="api", repo=str(self.repo), status="claimed", owner="writer", depends_on=[],
         )])))
         delivery = self.root / "delivery.json"
-        delivery.write_text(json.dumps(dict(schema_version=1, name="demo", status="developing",
+        delivery.write_text(json.dumps(dict(schema_version=2, name="demo", status="developing",
                                             control=dict(job=str(job)))))
         decision_args = [
             self.coord, "decide", "--delivery", delivery, "--job", job, "--id", "fix", "--task", "api",

@@ -52,7 +52,7 @@ func newFixtureRepository(t *testing.T, dir string) (string, string) {
 func writeTaskDeliveryFixture(t *testing.T, project string) string {
 	t.Helper()
 	delivery := filepath.Join(filepath.Dir(project), "delivery.json")
-	data, err := json.Marshal(map[string]any{"name": "demo", "status": "developing", "control": map[string]string{"project": project}})
+	data, err := json.Marshal(map[string]any{"schema_version": 2, "name": "demo", "status": "developing", "control": map[string]string{"job": project}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +67,7 @@ func withDesignGate(t *testing.T, dir, input string) string {
 	if err := json.Unmarshal([]byte(input), &record); err != nil {
 		t.Fatal(err)
 	}
+	record["schema_version"] = 2
 	hash := func(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
 	writeFixtureFile(t, filepath.Join(dir, "design.md"), "Fixture design without external prerequisites.")
 	writeFixtureFile(t, filepath.Join(dir, "design-review.md"), "Independent review confirms no prerequisite checks are needed.")

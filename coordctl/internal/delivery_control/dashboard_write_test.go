@@ -11,6 +11,35 @@ import (
 	"testing"
 )
 
+func TestDeliveryUpdatePreservesExistingUnboundApproval(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "delivery.json")
+	const approval = `{"stage":"requirement","version":"v1","reviewer":"user","at":"2026-01-01T00:00:00Z","evidence":"original confirmation"}`
+	initial := []byte(`{"schema_version":2,"status":"requirement_confirmed","approvals":[` + approval + `]}`)
+	if err := os.WriteFile(path, initial, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateDelivery(path, []byte(`{"note":"current fact"}`), fixtureHash(initial)); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record struct{ Approvals []json.RawMessage }
+	if err := json.Unmarshal(saved, &record); err != nil || len(record.Approvals) != 1 ||
+		!sameHistory(record.Approvals, []json.RawMessage{json.RawMessage(approval)}) {
+		t.Fatalf("original approval was altered: %s (%v)", saved, err)
+	}
+	for _, patch := range []string{
+		`{"approvals":[` + approval + `,` + approval + `]}`,
+		`{"approvals":[` + strings.Replace(approval, "original confirmation", "different evidence", 1) + `]}`,
+	} {
+		if err := UpdateDelivery(path, []byte(patch), fixtureHash(saved)); err == nil {
+			t.Fatal("accepted new or changed approval without a snapshot")
+		}
+	}
+}
+
 func TestDashboardFactsDoNotAdvanceOnReplay(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "delivery.json")
 	if err := UpdateDelivery(path, []byte(`{"name":"demo","large":9007199254740993,"history":`+stageHistoryFixture+`}`), "absent"); err != nil {
@@ -25,7 +54,7 @@ func TestDashboardFactsDoNotAdvanceOnReplay(t *testing.T) {
 		return b
 	}
 	start := read()
-	if !bytes.Contains(start, []byte(`"dashboard_format": 2`)) || !bytes.Contains(start, []byte(`"id": "s0"`)) {
+	if !bytes.Contains(start, []byte(`"schema_version": 2`)) || bytes.Contains(start, []byte(`"dashboard_format"`)) || !bytes.Contains(start, []byte(`"id": "s0"`)) {
 		t.Fatalf("missing initial dashboard facts: %s", start)
 	}
 	for _, version := range []string{"v1", "v2"} {

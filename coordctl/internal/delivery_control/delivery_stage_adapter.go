@@ -25,12 +25,12 @@ func applyDeliveryStage(path string, previous, next deliveryRecord, creating, de
 		next.Status == "completed" && next.ResumeStatus == "" && !designChanged && userConfirmedCloseout(path, proposed)
 	update := delivery_stage.Update{
 		From: previous.Status, To: next.Status, PreviousResume: previous.ResumeStatus, Resume: next.ResumeStatus,
-		ResumeEdited: resumeEdited, Creating: creating, Version: next.Version, Archive: archive,
+		ResumeEdited: resumeEdited, Creating: creating, Archive: archive,
 		DesignChanged:         designChanged,
 		DesignReviewProtected: slices.Contains([]string{"awaiting_review", "awaiting_confirmation", "confirmed"}, doc.ReviewStatus),
 		NewDesignConfirmation: doc.Version != "" && doc.ConfirmedVersion == doc.Version &&
 			(doc.ConfirmedVersion != oldDoc.ConfirmedVersion || doc.Version != oldDoc.Version),
-		ControlChanged: previous.Control.jobPath() != next.Control.jobPath() || previous.Control.Directory != next.Control.Directory,
+		ControlChanged: previous.Control.Job != next.Control.Job,
 	}
 	effect, err := delivery_stage.Apply(update, func(check delivery_stage.Check) error {
 		return checkStageEvidence(check, path, previous, next, fields)
@@ -114,11 +114,8 @@ func (r deliveryRecord) stageRepositories() (map[string]repositoryRecord, error)
 			continue
 		}
 		id := repo.Alias
-		if id == "" {
-			id = repo.Repo
-		}
 		if strings.TrimSpace(id) == "" {
-			return nil, fmt.Errorf("%s: repository requires an alias or repo identifier", r.Status)
+			return nil, fmt.Errorf("%s: repository requires an alias", r.Status)
 		}
 		if _, exists := repos[id]; exists {
 			return nil, fmt.Errorf("%s: duplicate repository identifier %q", r.Status, id)
@@ -141,9 +138,6 @@ func (r deliveryRecord) checkPreparedRepositories() error {
 	for _, id := range slices.Sorted(maps.Keys(repos)) {
 		repo := repos[id]
 		worktree := repo.Worktree
-		if worktree == "" {
-			worktree = repo.WorktreePath
-		}
 		root, ok := localGit(worktree, "rev-parse", "--show-toplevel")
 		if !ok || !sameWorktree(worktree, strings.TrimSuffix(root, "\n")) ||
 			slices.ContainsFunc(paths, func(path string) bool { return sameWorktree(path, worktree) }) {
@@ -155,9 +149,6 @@ func (r deliveryRecord) checkPreparedRepositories() error {
 			return fmt.Errorf("repos_ready: repository %q is not on recorded branch %q", id, repo.Branch)
 		}
 		base := repo.BaseCommit
-		if base == "" {
-			base = repo.BaselineCommit
-		}
 		head, ok := localGit(worktree, "rev-parse", "--verify", "HEAD")
 		if !ok || !localCommit(worktree, base) || !containsCommit(worktree, base, strings.TrimSpace(head)) {
 			return fmt.Errorf("repos_ready: repository %q HEAD does not contain its recorded baseline %q", id, base)
@@ -301,7 +292,7 @@ func loadDeliveryGraph(path string) (*Project, error) {
 }
 
 // writeStageHistory preserves the prior prefix and generates the actual event within the locked update.
-func writeStageHistory(previous, next deliveryRecord, old, fields map[string]json.RawMessage, creating, modern bool, at time.Time) error {
+func writeStageHistory(previous, next deliveryRecord, old, fields map[string]json.RawMessage, creating bool, at time.Time) error {
 	if !creating && previous.Status == next.Status && bytes.Equal(old["history"], fields["history"]) {
 		return nil
 	}
@@ -338,14 +329,10 @@ func writeStageHistory(previous, next deliveryRecord, old, fields map[string]jso
 	if json.Unmarshal(entry["reason"], &reason) != nil || strings.TrimSpace(reason) == "" || !hasEvidence(entry["evidence"]) {
 		return fmt.Errorf("delivery_history: transition reason and evidence are required")
 	}
-	format := time.RFC3339
-	if modern {
-		format = time.RFC3339Nano
-		setJSON(entry, "id", fmt.Sprintf("s%d", len(history)))
-		delete(entry, "approval_id")
-		delete(entry, "review_candidate")
-	}
-	now, _ := json.Marshal(at.Format(format))
+	setJSON(entry, "id", fmt.Sprintf("s%d", len(history)))
+	delete(entry, "approval_id")
+	delete(entry, "review_candidate")
+	now, _ := json.Marshal(at.Format(time.RFC3339Nano))
 	entry["from"] = json.RawMessage("null")
 	if creating {
 		fields["created_at"] = now

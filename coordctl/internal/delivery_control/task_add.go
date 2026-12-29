@@ -43,11 +43,7 @@ func (s *Store) AddTask(deliveryPath string, data []byte) (string, error) {
 func (r deliveryRecord) checkRegisteredWorktree(task Task) error {
 	matches := 0
 	for _, repo := range r.Repositories {
-		path := repo.Worktree
-		if path == "" {
-			path = repo.WorktreePath
-		}
-		if sameWorktree(task.Repo, path) {
+		if sameWorktree(task.Repo, repo.Worktree) {
 			matches++
 		}
 	}

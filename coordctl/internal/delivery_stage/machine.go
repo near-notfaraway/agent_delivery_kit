@@ -28,7 +28,6 @@ type Update struct {
 	PreviousResume, Resume string // Stored and proposed resume stages.
 	ResumeEdited           bool   // Whether the patch explicitly supplies resume_status.
 	Creating               bool   // Whether no record exists yet.
-	Version                int    // Proposed schema version.
 	Archive                bool   // Whether explicit user-confirmed archive evidence was verified.
 	DesignChanged          bool   // Whether the design document fields or checks were edited.
 	DesignReviewProtected  bool   // Whether the proposed document review status requires protection.
@@ -117,12 +116,13 @@ func (m definitions) apply(u Update, check func(Check) error) (ResumeEffect, err
 
 // route handles dynamic suspension and recovery, then looks up ordinary edges.
 func (m definitions) route(u Update) (transition, error) {
-	source, dest := m[u.From], m[u.To]
+	source, fromKnown := m[u.From]
+	dest, toKnown := m[u.To]
+	if !toKnown || (!u.Creating && !fromKnown) {
+		return transition{}, fmt.Errorf("delivery_transition: cannot move from %q to %q", u.From, u.To)
+	}
 	switch {
 	case u.Creating:
-		if u.Version != 1 {
-			return transition{}, fmt.Errorf("delivery_transition: new deliveries require schema_version 1")
-		}
 		if u.To != "init" || u.Resume != "" {
 			return transition{}, fmt.Errorf("delivery_transition: new deliveries must start at init without resume_status")
 		}

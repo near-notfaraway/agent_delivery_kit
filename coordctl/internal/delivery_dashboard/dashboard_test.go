@@ -1,10 +1,14 @@
 package delivery_dashboard
 
 import (
+	"context"
 	"crypto/sha256"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -40,6 +44,7 @@ func send(t *testing.T, h http.Handler, method, path, origin string, form url.Va
 	// The browser consumes the fragment locally; it is not sent to the server.
 	requestPath, _, _ := strings.Cut(html.UnescapeString(path), "#")
 	r := httptest.NewRequest(method, "http://127.0.0.1:8888"+requestPath, body)
+	r.RemoteAddr = "127.0.0.1:50000"
 	if form != nil {
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		r.Header.Set("Origin", origin)
@@ -58,6 +63,43 @@ func assertText(t *testing.T, body string, want ...string) {
 		if !strings.Contains(body, text) {
 			t.Errorf("page missing %q", text)
 		}
+	}
+}
+
+func TestDashboardNetworkAccessIsReadOnly(t *testing.T) {
+	root := t.TempDir()
+	writeDeliveryFixture(t, root, "demo/delivery.json", `{"name":"Network dashboard entry","status":"developing"}`)
+	h, err := NewHandler("127.0.0.1:8888", "/session/", []Source{{Kind: "workspace", Path: root}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const networkHost = "192.0.2.10:8888"
+	request := func(method, host, path string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, "http://"+host+path, strings.NewReader("token="+h.(*handler).token))
+		r.RemoteAddr = "192.0.2.20:50000"
+		r.Header.Set("Origin", "http://"+host)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 8888}))
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	page := request("GET", networkHost, "/session/")
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "Network dashboard entry") ||
+		strings.Contains(page.Body.String(), `id="import-open"`) || strings.Contains(page.Body.String(), `name="token"`) {
+		t.Fatalf("network page did not show a read-only overview: %d", page.Code)
+	}
+	for _, action := range []string{"sources", "sources/pick"} {
+		if w := request("POST", networkHost, "/session/"+action); w.Code != http.StatusForbidden {
+			t.Errorf("remote action %s was not forbidden: %d", action, w.Code)
+		}
+	}
+	if w := request("GET", "other.invalid:8888", "/session/"); w.Code != http.StatusForbidden {
+		t.Errorf("unexpected Host accepted: %d", w.Code)
+	}
+	if w := request("GET", networkHost, "/"); w.Code != http.StatusNotFound {
+		t.Errorf("session visible without its path: %d", w.Code)
 	}
 }
 
@@ -121,6 +163,55 @@ func TestOverviewImportAndRefresh(t *testing.T) {
 	}
 }
 
+func TestPickDirectoryRequiresSessionAndDoesNotImport(t *testing.T) {
+	const host, prefix, route = "127.0.0.1:8888", "/session/", "/session/sources/pick"
+	root, picked := t.TempDir(), filepath.Join(t.TempDir(), "需求 & 目录")
+	writeDeliveryFixture(t, picked, "delivery.json", `{"name":"picked-only","status":"preparing_control"}`)
+	h, err := NewHandler(host, prefix, []Source{{Kind: "workspace", Path: root}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A native panel requires a desktop session, so exercise the HTTP flow with a controlled selection.
+	pickCalls := 0
+	path, pickErr := picked, error(nil)
+	h.(*handler).directoryPicker = func(context.Context) (string, error) {
+		pickCalls++
+		return path, pickErr
+	}
+	overview := send(t, h, "GET", prefix, "", nil, 200).Body.String()
+	assertText(t, overview, "选择目录", route)
+	fields := regexp.MustCompile(`name="token" value="([^"]+)"`).FindStringSubmatch(overview)
+	if len(fields) != 2 {
+		t.Fatal("missing import token")
+	}
+	form := url.Values{"token": {fields[1]}}
+	send(t, h, "GET", route, "", nil, 404)
+	send(t, h, "POST", route, "http://example.invalid", form, 403)
+	send(t, h, "POST", route, "http://"+host, url.Values{"token": {"invalid"}}, 403)
+	if pickCalls != 0 {
+		t.Fatal("an unauthorized request opened the directory picker")
+	}
+	response := send(t, h, "POST", route, "http://"+host, form, 200)
+	var selection struct{ Path string }
+	if err := json.Unmarshal(response.Body.Bytes(), &selection); err != nil || selection.Path != picked {
+		t.Fatalf("unexpected directory selection %q: %v", response.Body.String(), err)
+	}
+	if overview := send(t, h, "GET", prefix, "", nil, 200).Body.String(); strings.Contains(overview, "picked-only") {
+		t.Fatal("picking a directory imported it before confirmation")
+	}
+	form.Set("kind", "requirement")
+	form.Set("path", selection.Path)
+	send(t, h, "POST", prefix+"sources", "http://"+host, form, 303)
+	assertText(t, send(t, h, "GET", prefix, "", nil, 200).Body.String(), "picked-only")
+
+	path = ""
+	send(t, h, "POST", route, "http://"+host, form, 204)
+	pickErr = errors.New("desktop unavailable")
+	send(t, h, "POST", route, "http://"+host, form, 503)
+	h.(*handler).directoryPicker = nil
+	send(t, h, "POST", route, "http://"+host, form, 503)
+}
+
 func TestDetailsKeepHistoryAndBindDocumentBytes(t *testing.T) {
 	root := t.TempDir()
 	body := "# Frozen document\n\n## Repeat heading\n\n## Repeat heading\n\n<script>bad()</script>\n\n![external](https://example.invalid/a.png)\n\n[link](https://example.invalid/)"
@@ -182,13 +273,13 @@ func TestDetailsKeepHistoryAndBindDocumentBytes(t *testing.T) {
 	assertText(t, preview, "文档不可用")
 }
 
-func TestTaskInformationUsesScopedLegacyGraph(t *testing.T) {
+func TestTaskInformationUsesScopedJobAndPreservesHistoricalStage(t *testing.T) {
 	root := t.TempDir()
 	foreign := t.TempDir()
 	outside := filepath.Join(foreign, "job.json")
 	writeFixture(t, foreign, "job.json", `{"version":1,"name":"unsafe","tasks":[{"id":"OUTSIDE_TASK","repo":"/tmp/repo","status":"claimed"}]}`)
-	writeDeliveryFixture(t, root, "safe/delivery.json", `{"name":"legacy-test","status":"developing","control":{"project":"control/project.json"},"history":[{"to":"repos_ready"},{"to":"control_ready"},{"to":"developing","reason":"scope check"}],"repositories":[{"alias":"demo-repo","branch":"feat/job","base_ref":"origin/main","baseline_commit":"baseline-hash"}]}`)
-	writeFixture(t, root, "safe/control/project.json", `{"version":1,"name":"legacy-test","tasks":[{"id":"prerequisite","repo":"/tmp/repo","status":"claimed"},{"id":"blocked-task","repo":"/tmp/repo","status":"pending","depends_on":["prerequisite"]}]}`)
+	writeDeliveryFixture(t, root, "safe/delivery.json", `{"name":"scoped-job","status":"developing","control":{"job":"control/job.json"},"history":[{"to":"repos_ready"},{"to":"control_ready"},{"to":"releasing"},{"to":"developing","reason":"scope check"}],"repositories":[{"alias":"demo-repo","branch":"feat/job","base_ref":"origin/main","base_commit":"baseline-hash"}]}`)
+	writeFixture(t, root, "safe/control/job.json", `{"version":1,"name":"scoped-job","tasks":[{"id":"prerequisite","repo":"/tmp/repo","status":"claimed"},{"id":"blocked-task","repo":"/tmp/repo","status":"pending","depends_on":["prerequisite"]}]}`)
 	writeFixture(t, root, "safe/control/decisions.jsonl", `{"id":"decision-id","task_id":"blocked-task","needs_approval":true}`)
 	writeDeliveryFixture(t, root, "unsafe/delivery.json", fmt.Sprintf(`{"name":"unsafe","status":"developing","control":{"job":%q}}`, outside))
 	h, err := NewHandler("127.0.0.1:8888", "/session/", []Source{{Kind: "workspace", Path: root}})
@@ -203,14 +294,17 @@ func TestTaskInformationUsesScopedLegacyGraph(t *testing.T) {
 		}
 		return match[1]
 	}
-	safe := detailURL("legacy-test")
+	safe := detailURL("scoped-job")
+	if strings.Contains(page, `id="filter-releasing"`) {
+		t.Fatal("retired stage is still offered as a current-stage filter")
+	}
 	filtered := send(t, h, "GET", "/session/?q=decision-id", "", nil, 200).Body.String()
 	assertText(t, filtered, "1 项需求", "确认决策", "#"+decisionAnchor("decision-id"))
 	if strings.Contains(filtered, ">决策 decision-id<") {
 		t.Fatal("raw decision ID should not be a table action label")
 	}
 	detail := send(t, h, "GET", safe, "", nil, 200).Body.String()
-	assertText(t, detail, "scope check")
+	assertText(t, detail, "scope check", "发布中（历史状态）")
 	repo := send(t, h, "GET", safe+"?node=s1", "", nil, 200).Body.String()
 	assertText(t, repo, "demo-repo", "feat/job", "origin/main", "baseline-hash")
 	tasks := send(t, h, "GET", safe+"?material=tasks", "", nil, 200).Body.String()

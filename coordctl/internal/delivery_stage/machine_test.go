@@ -39,6 +39,20 @@ func TestTransitionRunsExitEdgeAndEntryChecks(t *testing.T) {
 	}
 }
 
+func TestRetiredStagesCannotDriveDelivery(t *testing.T) {
+	for _, stage := range []string{"awaiting_confirmation", "awaiting_code_review", "releasing"} {
+		for _, update := range []Update{
+			{From: stage, To: "verifying"},
+			{From: stage, To: stage},
+			{From: "blocked", PreviousResume: stage, Resume: stage, To: stage},
+		} {
+			if _, err := Apply(update, func(Check) error { return nil }); err == nil {
+				t.Errorf("accepted retired stage: %+v", update)
+			}
+		}
+	}
+}
+
 func TestProtectedStageDoesNotImplicitlyAllowRollback(t *testing.T) {
 	machine := definitions{"future": {designProtected: true}, "designing": {}}
 	if _, err := machine.apply(Update{From: "future", To: "designing"}, func(Check) error { return nil }); err == nil {

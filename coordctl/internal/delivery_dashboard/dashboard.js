@@ -2,6 +2,44 @@ const importer = document.querySelector("#import-dialog");
 if (importer) {
   const opener = document.querySelector("#import-open");
   opener.addEventListener("click", () => importer.showModal());
+  const picker = importer.querySelector("#source-picker");
+  if (picker) {
+    const path = importer.querySelector("#source-path");
+    const status = importer.querySelector("#source-picker-status");
+    const token = picker.form.elements.namedItem("token");
+    let pending;
+    importer.addEventListener("close", () => {
+      pending?.abort();
+      status.textContent = "";
+    });
+    picker.addEventListener("click", async () => {
+      const request = new AbortController();
+      pending = request;
+      picker.disabled = true;
+      status.textContent = "正在等待选择目录…";
+      try {
+        const response = await fetch(picker.dataset.url, {
+          method: "POST",
+          body: new URLSearchParams({token: token.value}),
+          signal: request.signal,
+        });
+        if (response.status === 204) {
+          status.textContent = "";
+        } else if (response.ok) {
+          path.value = (await response.json()).path;
+          status.textContent = "已选择目录。";
+          path.focus();
+        } else {
+          status.textContent = response.status === 409 ? "目录选择窗口已打开。" : "无法打开目录选择器，请手动输入路径。";
+        }
+      } catch {
+        if (!request.signal.aborted) status.textContent = "无法打开目录选择器，请手动输入路径。";
+      } finally {
+        picker.disabled = false;
+        pending = undefined;
+      }
+    });
+  }
   if (importer.hasAttribute("data-feedback")) {
     opener.focus();
     importer.showModal();
@@ -158,7 +196,7 @@ if (filters) {
     const data = new FormData(filters);
     const q = data.get("q").trim();
     if (q) url.searchParams.set("q", q);
-    if (data.get("sort") !== "priority") {
+    if (data.get("sort") !== "updated" || data.get("dir") !== "desc") {
       url.searchParams.set("dir", data.get("dir"));
       url.searchParams.set("sort", data.get("sort"));
     }

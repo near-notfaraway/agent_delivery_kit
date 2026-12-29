@@ -124,8 +124,11 @@ func ReadDashboard(dir string, read func(string) ([]byte, error), detail bool) (
 	if err := json.Unmarshal(data, &record); err != nil {
 		return DashboardRecord{}, err
 	}
-	if record.Status == "" || record.Version < 0 || record.Version > 1 {
-		return DashboardRecord{}, errors.New("交付记录缺少状态或版本不受支持")
+	if err := record.checkFormat(); err != nil {
+		return DashboardRecord{}, fmt.Errorf("不支持的交付记录格式：%w", err)
+	}
+	if !delivery_stage.IsCurrentStage(record.Status) {
+		return DashboardRecord{}, fmt.Errorf("交付记录的当前阶段无效：%q", record.Status)
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
@@ -186,10 +189,10 @@ func (v *DashboardRecord) readDetails(record deliveryRecord, fields map[string]j
 		}
 		repoFields := object(repositories[i])
 		v.Repositories = append(v.Repositories, DashboardRepository{
-			Name:       first(repo.Alias, jsonString(repoFields["id"]), repo.Repo),
+			Name:       repo.Alias,
 			Milestones: recordedMilestones(repoFields),
-			Branch:     repo.Branch, BaseCommit: first(repo.BaseCommit, repo.BaselineCommit),
-			BaseRef: first(jsonString(repoFields["base_ref"]), jsonString(repoFields["baseline_ref"])), PreparedAt: jsonString(repoFields["prepared_at"]),
+			Branch:     repo.Branch, BaseCommit: repo.BaseCommit,
+			BaseRef: jsonString(repoFields["base_ref"]), PreparedAt: jsonString(repoFields["prepared_at"]),
 		})
 	}
 	validation := object(fields["integration_validation"])
@@ -246,15 +249,11 @@ func (v DashboardRecord) DocumentVersions(kind string) []DashboardVersion {
 }
 
 func (v *DashboardRecord) readDashboardFacts(fields map[string]json.RawMessage) error {
-	if string(fields["dashboard_format"]) != "2" {
-		return errors.New("不支持的看板记录格式（需要 dashboard_format 2）")
-	}
 	created, createErr := time.Parse(time.RFC3339Nano, v.CreatedAt)
 	updated, updateErr := time.Parse(time.RFC3339Nano, v.UpdatedAt)
 	if createErr != nil || updateErr != nil || updated.Before(created) {
 		return errors.New("创建时间或最近更新时间无效")
 	}
-	stages := delivery_stage.KnownStages()
 	if json.Unmarshal(fields["history"], &v.History) != nil || len(v.History) == 0 {
 		return errors.New("缺少阶段历史")
 	}
@@ -264,7 +263,7 @@ func (v *DashboardRecord) readDashboardFacts(fields map[string]json.RawMessage) 
 	for i, event := range v.History {
 		at, err := time.Parse(time.RFC3339Nano, event.At)
 		if event.Key != fmt.Sprintf("s%d", i) || event.From != previousStage || event.From == event.To ||
-			!slices.Contains(stages, event.To) || err != nil || at.Before(previousAt) || at.After(updated) ||
+			!delivery_stage.IsRecordedStage(event.To) || err != nil || at.Before(previousAt) || at.After(updated) ||
 			(i == 0 && (event.To != "init" || !at.Equal(created))) {
 			return fmt.Errorf("阶段历史第 %d 项不连续或无效", i+1)
 		}

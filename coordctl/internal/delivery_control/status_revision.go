@@ -18,13 +18,10 @@ import (
 // repositoryRecord identifies the worktree and its recorded delivery revision.
 type repositoryRecord struct {
 	Alias          string `json:"alias"`           // Current repository identifier.
-	Repo           string `json:"repo"`            // Legacy repository identifier.
 	Worktree       string `json:"worktree"`        // Worktree registered for delivery.
-	WorktreePath   string `json:"worktree_path"`   // Legacy worktree field.
 	DeliveryCommit string `json:"delivery_commit"` // Explicit current revision.
 	Branch         string `json:"branch"`          // Expected checked-out delivery branch.
 	BaseCommit     string `json:"base_commit"`     // Pinned preparation baseline.
-	BaselineCommit string `json:"baseline_commit"` // Legacy baseline field.
 	Role           string `json:"role"`            // Repository scope, if explicitly recorded.
 }
 
@@ -72,11 +69,7 @@ func readRevision(task Task, tasks []Task, record deliveryRecord) revisionStatus
 	var repo repositoryRecord
 	matched := false
 	for _, candidate := range record.Repositories {
-		path := candidate.Worktree
-		if path == "" {
-			path = candidate.WorktreePath
-		}
-		if !sameWorktree(task.Repo, path) {
+		if !sameWorktree(task.Repo, candidate.Worktree) {
 			continue
 		}
 		if matched {
@@ -136,7 +129,7 @@ func (r correctionRecord) appliesTo(task Task, repo repositoryRecord, original s
 	if r.CancelledAt != "" || r.SupersededBy != "" || inactiveRecord(r.Status) {
 		return false
 	}
-	matchesRepo := r.Repo != "" && (r.Repo == repo.Alias || r.Repo == repo.Repo || sameWorktree(r.Repo, task.Repo))
+	matchesRepo := r.Repo != "" && (r.Repo == repo.Alias || sameWorktree(r.Repo, task.Repo))
 	return r.TaskID == task.ID || slices.Contains(r.TaskIDs, task.ID) ||
 		(r.OriginalCommit != "" && r.OriginalCommit == original && (r.Repo == "" || matchesRepo)) ||
 		(matchesRepo && r.TaskID == "" && len(r.TaskIDs) == 0 &&

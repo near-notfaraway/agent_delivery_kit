@@ -19,7 +19,6 @@ type DeliveryStatus struct {
 	Stage              string           `json:"stage"`                          // Recorded delivery phase.
 	ResumeStage        string           `json:"resume_stage,omitempty"`         // Recorded phase to resume.
 	Job                string           `json:"job,omitempty"`                  // Task graph path, when present or configured.
-	Project            string           `json:"project,omitempty"`              // Legacy alias for Job.
 	Ready              []string         `json:"ready"`                          // Pending tasks with no detected blockers.
 	Tasks              []taskStatus     `json:"tasks"`                          // Task states and scheduling reasons.
 	Blockers           []blockerRecord  `json:"blockers"`                       // Unresolved recorded blockers.
@@ -33,33 +32,35 @@ type DeliveryStatus struct {
 
 // deliveryRecord holds the subset of delivery.json used by status.
 type deliveryRecord struct {
-	Version      int                       `json:"schema_version"` // Zero when an old record has no version.
-	Name         string                    `json:"name"`           // Delivery identity.
-	Status       string                    `json:"status"`         // Recorded delivery phase.
-	ResumeStatus string                    `json:"resume_status"`  // Phase to resume after a blocker.
-	Control      controlLocation           `json:"control"`        // Recorded task graph location.
-	Documents    map[string]documentStatus `json:"documents"`      // Document version and review states.
-	Blockers     []blockerRecord           `json:"blockers"`       // Recorded blockers including resolved entries.
-	Approvals    []approvalRecord          `json:"approvals"`      // Evidence references for recorded approvals.
-	Repositories []repositoryRecord        `json:"repositories"`   // Worktree and delivery commit records.
-	Corrections  []correctionRecord        `json:"corrections"`    // Repairs that can change a delivered revision.
-	DesignChecks json.RawMessage           `json:"design_checks"`  // Version-bound feasibility checklist.
+	Version      int                       `json:"schema_version"`   // Overall record schema version.
+	FormatMarker json.RawMessage           `json:"dashboard_format"` // Detected only to reject records with a second version field.
+	Name         string                    `json:"name"`             // Delivery identity.
+	Status       string                    `json:"status"`           // Recorded delivery phase.
+	ResumeStatus string                    `json:"resume_status"`    // Phase to resume after a blocker.
+	Control      controlLocation           `json:"control"`          // Recorded task graph location.
+	Documents    map[string]documentStatus `json:"documents"`        // Document version and review states.
+	Blockers     []blockerRecord           `json:"blockers"`         // Recorded blockers including resolved entries.
+	Approvals    []approvalRecord          `json:"approvals"`        // Evidence references for recorded approvals.
+	Repositories []repositoryRecord        `json:"repositories"`     // Worktree and delivery commit records.
+	Corrections  []correctionRecord        `json:"corrections"`      // Repairs that can change a delivered revision.
+	DesignChecks json.RawMessage           `json:"design_checks"`    // Version-bound feasibility checklist.
 	deliveryPath string                    // Canonical path while holding task locks.
+}
+
+const deliverySchemaVersion = 2
+
+// checkFormat rejects records that do not use the single current schema marker.
+func (r deliveryRecord) checkFormat() error {
+	if r.Version != deliverySchemaVersion || len(r.FormatMarker) != 0 {
+		return fmt.Errorf("unsupported delivery format: expected schema_version %d without dashboard_format", deliverySchemaVersion)
+	}
+	return nil
 }
 
 // controlLocation locates task control files.
 type controlLocation struct {
-	State     string `json:"state,omitempty"`
-	Directory string `json:"directory"` // Directory containing project.json.
-	Job       string `json:"job"`       // Explicit task graph path.
-	Project   string `json:"project"`   // Legacy explicit task graph path.
-}
-
-func (c controlLocation) jobPath() string {
-	if c.Job != "" {
-		return c.Job
-	}
-	return c.Project
+	State string `json:"state,omitempty"` // Control state.
+	Job   string `json:"job"`             // Explicit task graph path.
 }
 
 // documentStatus exposes recorded review information without inferring approval.
@@ -142,8 +143,11 @@ func ReadDeliveryStatus(deliveryPath, projectPath string) (DeliveryStatus, error
 	if err := readJSONFile(deliveryPath, &record); err != nil {
 		return DeliveryStatus{}, err
 	}
-	if record.Status == "" || (record.Version != 0 && record.Version != 1) {
-		return DeliveryStatus{}, fmt.Errorf("%s: missing delivery status or unsupported schema version %d", deliveryPath, record.Version)
+	if err := record.checkFormat(); err != nil {
+		return DeliveryStatus{}, fmt.Errorf("%s: %w", deliveryPath, err)
+	}
+	if record.Status == "" {
+		return DeliveryStatus{}, fmt.Errorf("%s: missing delivery status", deliveryPath)
 	}
 	record.deliveryPath = deliveryPath
 	status := record.statusOverview()
@@ -153,7 +157,7 @@ func ReadDeliveryStatus(deliveryPath, projectPath string) (DeliveryStatus, error
 	project, err := store.Load()
 	if errors.Is(err, os.ErrNotExist) {
 		if required {
-			status.Job, status.Project = projectPath, projectPath
+			status.Job = projectPath
 			status.GraphIssues = append(status.GraphIssues, statusIssue{"missing_project", "locate the recorded task graph or supply --job: " + projectPath})
 		}
 		return status, nil
@@ -161,7 +165,7 @@ func ReadDeliveryStatus(deliveryPath, projectPath string) (DeliveryStatus, error
 	if err != nil {
 		return DeliveryStatus{}, fmt.Errorf("load task graph %s: %w", projectPath, err)
 	}
-	status.Job, status.Project = projectPath, projectPath
+	status.Job = projectPath
 	status.GraphIssues = checkGraph(record.Name, project)
 	if len(status.GraphIssues) != 0 {
 		return status, nil
@@ -185,7 +189,7 @@ func (r deliveryRecord) statusOverview() DeliveryStatus {
 	}
 	for _, kind := range []string{"requirement", "design"} {
 		doc := r.Documents[kind]
-		if slices.Contains([]string{"clarifying", "pending", "awaiting_review", "awaiting_confirmation"}, doc.ReviewStatus) {
+		if slices.Contains([]string{"clarifying", "awaiting_review", "awaiting_confirmation"}, doc.ReviewStatus) {
 			doc.Kind = kind
 			status.PendingDocuments = append(status.PendingDocuments, doc)
 		}
@@ -198,20 +202,17 @@ func (r deliveryRecord) statusOverview() DeliveryStatus {
 	return status
 }
 
-// locateProject respects an explicit path and the old recorded control locations.
+// locateProject selects the explicit path or the canonical task graph location.
 func locateProject(deliveryPath, override string, record deliveryRecord) (string, bool) {
 	if override != "" {
 		return override, true
 	}
 	dir := filepath.Dir(deliveryPath)
-	if job := record.Control.jobPath(); job != "" {
+	if job := record.Control.Job; job != "" {
 		return relativeTo(dir, job), true
 	}
-	if record.Control.Directory != "" {
-		return filepath.Join(relativeTo(dir, record.Control.Directory), "project.json"), true
-	}
 	expected := delivery_stage.ExpectsTaskGraph(record.Status, record.ResumeStatus)
-	return filepath.Join(dir, "control", "project.json"), expected
+	return filepath.Join(dir, "control", "job.json"), expected
 }
 
 func relativeTo(dir, path string) string {

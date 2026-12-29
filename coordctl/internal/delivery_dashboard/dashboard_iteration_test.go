@@ -151,7 +151,7 @@ func dashboardFixture(t *testing.T, body string) string {
 		t.Fatal(err)
 	}
 	set := func(m map[string]json.RawMessage, key string, value any) { m[key], _ = json.Marshal(value) }
-	set(fields, "dashboard_format", 2)
+	set(fields, "schema_version", 2)
 	set(fields, "activities", []any{})
 	const created = "2026-12-20T00:00:00Z"
 	set(fields, "created_at", created)
@@ -196,8 +196,6 @@ func TestOverviewStageUnionAndSearchScopedMetrics(t *testing.T) {
 		{"共同 结项", "completed", "2026-12-20T01:00:00Z"},
 		{"共同 等待需求", "awaiting_requirement_review", "2026-12-20T01:00:00Z"},
 		{"共同 等待方案", "awaiting_design_review", "2026-12-20T01:00:00Z"},
-		{"共同 等待确认", "awaiting_confirmation", "2026-12-20T01:00:00Z"},
-		{"共同 等待代码", "awaiting_code_review", "2026-12-20T01:00:00Z"},
 		{"独立 等待", "awaiting_design_review", "2026-12-20T01:00:00Z"},
 		{"独立 开发", "developing", "2026-12-20T01:00:00Z"},
 	} {
@@ -208,6 +206,7 @@ func TestOverviewStageUnionAndSearchScopedMetrics(t *testing.T) {
 		writeFixture(t, root, fmt.Sprintf("r%d/delivery.json", i), dashboardFixture(t, fmt.Sprintf(`{"name":%q,"status":%q,"updated_at":%q%s}`, row.name, row.stage, row.at, extra)))
 	}
 	writeFixture(t, root, "legacy/delivery.json", `{"name":"旧记录","status":"developing"}`)
+	writeDeliveryFixture(t, root, "retired-stage/delivery.json", `{"name":"共同 旧阶段","status":"releasing"}`)
 	h, err := NewHandler("127.0.0.1:8888", "/session/", []Source{{Kind: "workspace", Path: root}})
 	if err != nil {
 		t.Fatal(err)
@@ -217,22 +216,22 @@ func TestOverviewStageUnionAndSearchScopedMetrics(t *testing.T) {
 	if strings.Contains(body, "共同 结项") || strings.Contains(body, "共同 等待") || strings.Contains(body, "独立 开发") || strings.Index(body, "共同 开发") > strings.Index(body, "共同 阻塞") {
 		t.Fatal("stage union or chronological ordering is incorrect")
 	}
-	assertText(t, body, `data-metric="all" ><span class="">全部需求</span><strong>7</strong>`,
-		`data-metric="waiting" ><span class="waiting">待确认或评审</span><strong>4</strong>`,
+	assertText(t, body, `data-metric="all" ><span class="">全部需求</span><strong>5</strong>`,
+		`data-metric="waiting" ><span class="waiting">待确认或评审</span><strong>2</strong>`,
 		`data-metric="blocked" ><span class="blocked">阻塞中需求</span><strong>1</strong>`,
-		`data-metric="completed" ><span class="done">已结项需求</span><strong>1</strong>`)
+		`data-metric="completed" ><span class="done">已结项需求</span><strong>1</strong>`, "retired-stage")
 	if got := strings.Count(body, `class="metric-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"`); got != 4 {
 		t.Fatalf("got %d decorative metric icons, want one per metric", got)
 	}
 	clicked := followOverviewLink(t, h, body, `data-metric="waiting"`)
-	assertText(t, clicked, "4 项需求", "共同 等待需求", "共同 等待方案", "共同 等待确认", "共同 等待代码",
+	assertText(t, clicked, "2 项需求", "共同 等待需求", "共同 等待方案",
 		`data-metric="waiting" aria-current="true"`, `aria-sort="ascending"`, `value="共同"`)
 	if strings.Contains(clicked, "共同 开发") || strings.Contains(clicked, "共同 阻塞") || strings.Contains(clicked, "共同 结项") || strings.Contains(clicked, "独立 ") {
 		t.Fatal("waiting card did not replace the stage filter while preserving search")
 	}
 	assertText(t, body, `id="stage-summary" aria-hidden="true">2`, `id="stage-option-search" type="search"`, `id="stage-empty" role="status"`, `form="overview-filters" type="submit"`, "已选 2 个阶段")
-	assertText(t, followOverviewLink(t, h, body, "data-clear-stages"), `id="stage-summary" aria-hidden="true">不限`, `aria-sort="ascending"`, `value="共同"`, "7 项需求")
-	body = send(t, h, "GET", "/session/?stage=not-a-stage", "", nil, 200).Body.String()
+	assertText(t, followOverviewLink(t, h, body, "data-clear-stages"), `id="stage-summary" aria-hidden="true">不限`, `aria-sort="ascending"`, `value="共同"`, "5 项需求")
+	body = send(t, h, "GET", "/session/?stage=awaiting_code_review", "", nil, 200).Body.String()
 	assertText(t, body, "所选状态不存在", "0 项需求")
 }
 
@@ -244,7 +243,7 @@ func TestOverviewStageSummaryNamesSingleSelection(t *testing.T) {
 	for _, tc := range []struct{ query, summary, description string }{
 		{"", "不限", "不限阶段"},
 		{"?stage=analyzing_requirement", "需求分析", "已选：需求分析"},
-		{"?stage=awaiting_code_review", "等待代码评审（历史状态）", "已选：等待代码评审（历史状态）"},
+		{"?stage=preparing_control", "控制文件准备中", "已选：控制文件准备中"},
 		{"?stage=analyzing_requirement&stage=developing", "2", "已选 2 个阶段"},
 	} {
 		t.Run(tc.query, func(t *testing.T) {
@@ -328,15 +327,22 @@ func followOverviewLink(t *testing.T, h http.Handler, body, attribute string) st
 }
 
 func TestOverviewSortLinksKeepBothDirectionsVisible(t *testing.T) {
-	h, err := NewHandler("127.0.0.1:8888", "/session/", []Source{{Kind: "workspace", Path: t.TempDir()}})
+	root := t.TempDir()
+	writeDeliveryFixture(t, root, "older/delivery.json", `{"name":"Older active work","status":"developing","updated_at":"2026-12-21T00:00:00Z"}`)
+	writeDeliveryFixture(t, root, "newer/delivery.json", `{"name":"Newer completed work","status":"completed","updated_at":"2026-12-22T00:00:00Z"}`)
+	h, err := NewHandler("127.0.0.1:8888", "/session/", []Source{{Kind: "workspace", Path: root}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := send(t, h, "GET", "/session/?q=demo&stage=developing", "", nil, 200).Body.String()
+	body := send(t, h, "GET", "/session/", "", nil, 200).Body.String()
 	const icon = `<svg class="sort-indicator" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"`
-	if strings.Contains(body, "aria-sort=") || strings.Count(body, icon) != 2 {
-		t.Fatal("default priority should have two neutral indicators and no aria-sort")
+	assertText(t, body, `id="sort-updated" aria-sort="descending"`, "最近更新：降序", "Older active work", "Newer completed work")
+	if strings.Index(body, "Newer completed work") > strings.Index(body, "Older active work") {
+		t.Fatal("default ordering did not put the most recently updated record first")
 	}
+	body = send(t, h, "GET", "/session/?q=demo&stage=developing", "", nil, 200).Body.String()
+	body = followOverviewLink(t, h, body, `data-sort="updated"`)
+	assertText(t, body, `id="sort-updated" aria-sort="ascending"`, "最近更新：升序")
 	for _, field := range []string{"created", "updated", "created"} {
 		for _, dir := range []string{"descending", "ascending"} {
 			body = followOverviewLink(t, h, body, `data-sort="`+field+`"`)

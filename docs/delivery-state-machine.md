@@ -4,7 +4,7 @@
 
 ## 正常路径
 
-新记录以 `schema_version: 1` 和 `status: init` 创建，不设 `resume_status`。正常路径只允许按下表逐步前进；偏离这一路径时查[例外跳转](#例外跳转)。
+新记录以 `status: init` 创建，不设 `resume_status`。记录版本由 [CLI 管理](cli.md#整体记录格式)。正常路径只允许按下表逐步前进；偏离这一路径时查[例外跳转](#例外跳转)。
 
 ![正常路径：按编号和箭头依次完成需求确认、方案确认、仓库和控制文件准备、开发、验收与结项。每张卡片标注对应的 status 值。](assets/delivery-state-normal.svg)
 
@@ -39,7 +39,6 @@
 | 方案修订 | 从 `awaiting_design_review` 至 `verifying`，或从任一历史阶段，可退到 `designing`。 |
 | 验收返工 | `verifying` 可退回 `developing`。 |
 | 结项后修复 | `completed` 可进入 `developing` 或 `verifying`。合并后的 `corrections` 须有带 ID、未取消、未被替代且状态仍有效的记录；具体修复仍遵循[已完成任务的修复](../skills/delivery-flow/references/recovery_and_corrections.md#2-已完成任务的修复)。 |
-| 旧流程续接 | 历史 `awaiting_confirmation`、`awaiting_code_review`、`releasing` 可进入 `developing` 或 `verifying`。新流程不进入这些历史阶段；中断前已处于历史阶段仍可按原目标解除 `blocked`。 |
 | 用户确认旧需求结项 | 已有非空且非 `completed` 阶段（含 `blocked`）可按[旧交付归档例外](#旧交付归档例外)进入 `completed`。 |
 
 其他跳转由 CLI 拒绝。除进入或离开 `blocked` 的规则外，普通跳转不带非空 `resume_status`。恢复只记录真实发生的跳转，不补造早期历史。
@@ -60,14 +59,14 @@
 |---|---|
 | `requirement_confirmed` | 需求整稿记录通过下方文档确认检查。 |
 | `design_confirmed`、`preparing_repos` | 需求和方案整稿均通过文档确认检查；同一条有效方案批准的 `requirement_version` 必须等于当前已确认的需求版本。 |
-| `repos_ready` | 存在改动仓库；仓库标识和 `worktree` 指向的本地 Git 工作树根路径各自唯一，当前检出分支等于 `branch`，`HEAD` 包含 `base_commit` 指定的完整本地提交。兼容 `worktree_path` 和 `baseline_commit`。CLI 不检出分支、不获取远端对象。 |
+| `repos_ready` | 存在改动仓库；仓库 `alias` 和 `worktree` 指向的本地 Git 工作树根路径各自唯一，当前检出分支等于 `branch`，`HEAD` 包含 `base_commit` 指定的完整本地提交。CLI 不检出分支、不获取远端对象。 |
 | `control_ready` | 登记的任务图是可读取的非空 version 1 任务图，通过名称、任务和依赖关系检查；各任务路径匹配唯一已登记仓库并指向其 Git 工作树根目录。仍在本阶段但修改图位置登记时也执行检查。 |
 | `developing`、`verifying` | 跳转不能同时更换已登记的任务图；同阶段维护 `verifying` 时也不能改图位置。进入 `verifying` 时，按[验收交接](#验收交接)核验任务及修订。 |
 | `completed`（正常路径） | 按[正常完成条件](#正常完成条件)核验验收轮次、最终确认、任务及修订、待批决策和报告。 |
 
 文档确认检查要求 `version` 非空、与 `confirmed_version` 相同且 `review_status: confirmed`；`approvals` 中有同类 `stage`（`requirement` 或 `design`）、同版本且仍有效的批准，含 Reviewer、RFC 3339 时间和证据。关联决策、任务、修复或方案延期项的批准不能用于整稿确认。记录结构见[文档状态与版本](../skills/delivery-flow/references/delivery_records.md#文档状态与版本)。
 
-`repos_ready` 与正常 `completed` 检查使用仓库 `alias`，旧记录可用 `repo`。明确标为 `role: read_only_reference` 或 `role: external` 的仓库不纳入改动仓库集合。
+`repos_ready` 与正常 `completed` 检查使用仓库 `alias`。明确标为 `role: read_only_reference` 或 `role: external` 的仓库不纳入改动仓库集合。
 
 ### 验收交接
 
@@ -75,7 +74,7 @@
 
 ### 方案可行性检查
 
-进入 `awaiting_design_review`，或进入 `design_confirmed` 至 `completed` 的任一正常阶段，以及恢复到 `awaiting_code_review` 或 `releasing` 时，执行完整方案可行性检查。完整检查覆盖全部方案前置，不能按任务范围豁免。
+进入 `awaiting_design_review`，或进入 `design_confirmed` 至 `completed` 的任一正常阶段时，执行完整方案可行性检查。完整检查覆盖全部方案前置，不能按任务范围豁免。
 
 新登记当前方案版本的确认也须通过检查。对方案字段或 `design_checks` 的修改，在以下任一情况同样受检：处于上述受保护阶段、处于以它们为恢复目标的 `blocked`，或方案 `review_status` 为 `awaiting_review`、`awaiting_confirmation` 或 `confirmed`。仅记录新阻塞、撤销批准或先进入 `blocked` 可保存真实事实；之后恢复或推进到受保护阶段时再按完整条件检查。
 

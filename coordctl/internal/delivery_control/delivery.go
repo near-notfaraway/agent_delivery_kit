@@ -33,6 +33,9 @@ func UpdateDeliveryCorrection(path, id, commit, pushEvidence, expectedSHA256 str
 	if json.Unmarshal(data, &record) != nil || json.Unmarshal(data, &fields) != nil || fields == nil {
 		return fmt.Errorf("delivery must contain a JSON object")
 	}
+	if err := record.checkFormat(); err != nil {
+		return err
+	}
 	correctionIndex := -1
 	for i, repair := range record.Corrections {
 		if repair.ID == id {
@@ -59,11 +62,7 @@ func UpdateDeliveryCorrection(path, id, commit, pushEvidence, expectedSHA256 str
 		repoKey = repair.TaskID
 	}
 	for i, repo := range record.Repositories {
-		worktree := repo.Worktree
-		if worktree == "" {
-			worktree = repo.WorktreePath
-		}
-		if repoKey != "" && (repoKey == repo.Alias || repoKey == repo.Repo || sameWorktree(repoKey, worktree)) {
+		if repoKey != "" && (repoKey == repo.Alias || sameWorktree(repoKey, repo.Worktree)) {
 			if repositoryIndex != -1 {
 				return fmt.Errorf("ambiguous repository for correction %q", id)
 			}
@@ -75,9 +74,6 @@ func UpdateDeliveryCorrection(path, id, commit, pushEvidence, expectedSHA256 str
 	}
 	repo := record.Repositories[repositoryIndex]
 	worktree := repo.Worktree
-	if worktree == "" {
-		worktree = repo.WorktreePath
-	}
 	repair.Commit = commit
 	if !localCommit(worktree, commit) ||
 		(!containsCommit(worktree, repair.OriginalCommit, commit) && !repair.equivalentRebase(worktree, repair.OriginalCommit, commit)) ||
@@ -126,9 +122,6 @@ func UpdateDeliveryCorrection(path, id, commit, pushEvidence, expectedSHA256 str
 			return text
 		}
 		repoID := repo.Alias
-		if repoID == "" {
-			repoID = repo.Repo
-		}
 		var branch string
 		json.Unmarshal(fields["branch"], &branch)
 		_, timestampErr := time.Parse(time.RFC3339, value("verified_at"))
@@ -231,24 +224,30 @@ func updateDelivery(path string, patch []byte, expectedSHA256 string, activity [
 			}
 		}
 		creating := expectedSHA256 == "absent"
-		modern := creating || string(old["dashboard_format"]) == "2"
-		if _, exists := changes["dashboard_format"]; exists {
-			return fmt.Errorf("dashboard_format is managed at creation")
+		for _, key := range []string{"schema_version", "dashboard_format", "legacy_history"} {
+			if _, exists := changes[key]; exists {
+				return fmt.Errorf("%s is managed by delivery-update", key)
+			}
 		}
-		if !modern && activity != nil {
-			return fmt.Errorf("stage activities require dashboard_format 2")
+		var previous deliveryRecord
+		if !creating {
+			if err := json.Unmarshal(data, &previous); err != nil {
+				return fmt.Errorf("invalid existing delivery record: %w", err)
+			}
+			if err := previous.checkFormat(); err != nil {
+				return err
+			}
 		}
 		record := maps.Clone(old)
 		if creating {
 			record = map[string]json.RawMessage{
-				"schema_version":   json.RawMessage(`1`),
-				"dashboard_format": json.RawMessage(`2`),
-				"status":           json.RawMessage(`"init"`),
+				"status": json.RawMessage(`"init"`),
 				"documents": json.RawMessage(`{
 					"requirement":{"path":"requirement.md","review_status":"not_started"},
 					"design":{"path":"design.md","review_status":"not_started"}
 				}`),
 			}
+			setJSON(record, "schema_version", deliverySchemaVersion)
 		}
 		if err := mergeDeliveryFields(record, changes); err != nil {
 			return err
@@ -257,45 +256,33 @@ func updateDelivery(path string, patch []byte, expectedSHA256 string, activity [
 		if err != nil {
 			return err
 		}
-		var previous, next deliveryRecord
-		if len(data) != 0 {
-			if err := json.Unmarshal(data, &previous); err != nil {
-				return fmt.Errorf("invalid existing delivery record: %w", err)
-			}
-		}
+		var next deliveryRecord
 		if err := json.Unmarshal(proposed, &next); err != nil {
 			return fmt.Errorf("invalid delivery record: %w", err)
 		}
-		designCandidateChanged := false
-		if modern {
-			prior := object(object(object(old["documents"])["design"])["review_candidate"])
-			pending := object(object(object(record["documents"])["design"])["review_candidate"])
-			designCandidateChanged = jsonString(prior["content_sha256"]) != jsonString(pending["content_sha256"])
-		}
+		prior := object(object(object(old["documents"])["design"])["review_candidate"])
+		pending := object(object(object(record["documents"])["design"])["review_candidate"])
+		designCandidateChanged := jsonString(prior["content_sha256"]) != jsonString(pending["content_sha256"])
 		if err := applyDeliveryStage(path, previous, next, creating, designCandidateChanged, changes, record, proposed); err != nil {
 			return err
 		}
 		now := time.Now().UTC()
-		if modern && !creating {
+		if !creating {
 			if updated, err := time.Parse(time.RFC3339Nano, jsonString(old["updated_at"])); err == nil && !now.After(updated) {
 				now = updated.Add(time.Nanosecond)
 			}
 		}
-		if err := writeStageHistory(previous, next, old, record, creating, modern, now); err != nil {
+		if err := writeStageHistory(previous, next, old, record, creating, now); err != nil {
 			return err
 		}
-		var snapshots []pendingSnapshot
-		if modern {
-			var err error
-			snapshots, err = applyDashboardFacts(path, previous, next, old, record, changes, creating, now, activity)
-			if err != nil {
-				return err
-			}
-			if !creating && sameDeliveryFacts(old, record) {
-				return nil
-			}
-			setJSON(record, "updated_at", now)
+		snapshots, err := applyDashboardFacts(path, previous, next, old, record, changes, creating, now, activity)
+		if err != nil {
+			return err
 		}
+		if !creating && sameDeliveryFacts(old, record) {
+			return nil
+		}
+		setJSON(record, "updated_at", now)
 		data, err = json.MarshalIndent(record, "", "  ")
 		if err != nil {
 			return err

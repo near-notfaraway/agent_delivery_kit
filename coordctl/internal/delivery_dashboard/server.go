@@ -19,14 +19,17 @@ import (
 	"example.com/agent_delivery_kit/coordctl/internal/delivery_control"
 )
 
-// handler serves one loopback session and retains only the selected source directories.
+// handler serves one session and retains only the selected source directories.
 type handler struct {
-	host   string       // Exact expected Host.
+	host   string       // Local address when no connection context is available.
 	prefix string       // Random URL root for this process.
 	token  string       // Additional token for source registration.
 	mu     sync.RWMutex // Protects the source list.
 	source []Source     // Startup and browser-registered directories.
 	issues []string     // Startup discovery errors with surviving sources.
+
+	directoryPicker func(context.Context) (string, error) // Opens the native directory chooser.
+	pickerMu        sync.Mutex                            // Allows only one native panel per session.
 }
 
 // NewHandler sets up a read-only dashboard with a session-scoped source registry.
@@ -35,7 +38,7 @@ func NewHandler(host, prefix string, sources []Source) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &handler{host: host, prefix: prefix, token: token}
+	h := &handler{host: host, prefix: prefix, token: token, directoryPicker: nativeDirectoryPicker()}
 	for _, source := range sources {
 		canonical, err := normalizeSource(source)
 		if err == nil {
@@ -65,12 +68,12 @@ func Serve(ctx context.Context, sources []Source, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	listener, err := net.Listen("tcp4", "0.0.0.0:0")
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
-	host := listener.Addr().String()
+	host := net.JoinHostPort("127.0.0.1", strconv.Itoa(listener.Addr().(*net.TCPAddr).Port))
 	h, err := NewHandler(host, "/"+prefix+"/", sources)
 	if err != nil {
 		return err
@@ -115,7 +118,26 @@ func (h *handler) entries() (map[string]entry, []string) {
 	return entries, issues
 }
 
-// ServeHTTP enforces loopback session boundaries before dispatching the small route set.
+// requestHostMatches restricts Host to the IP and port that received the connection.
+func (h *handler) requestHostMatches(r *http.Request) bool {
+	local, ok := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+	if !ok {
+		return r.Host == h.host
+	}
+	host, port, err := net.SplitHostPort(r.Host)
+	return err == nil && port == strconv.Itoa(local.Port) &&
+		(net.ParseIP(host).Equal(local.IP) || (strings.EqualFold(host, "localhost") && local.IP.IsLoopback()))
+}
+
+// canImportSources keeps local filesystem registration and native UI on loopback.
+func canImportSources(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.Host)
+	peer, _, peerErr := net.SplitHostPort(r.RemoteAddr)
+	return err == nil && peerErr == nil && net.ParseIP(peer).IsLoopback() &&
+		(net.ParseIP(host).IsLoopback() || strings.EqualFold(host, "localhost"))
+}
+
+// ServeHTTP enforces session boundaries before dispatching the small route set.
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	header := w.Header()
 	header.Set("Cache-Control", "no-store")
@@ -123,7 +145,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	header.Set("Referrer-Policy", "same-origin")
 	header.Set("X-Content-Type-Options", "nosniff")
 	header.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-	if r.Host != h.host {
+	if !h.requestHostMatches(r) {
 		http.Error(w, "Invalid Host", http.StatusForbidden)
 		return
 	}
@@ -132,8 +154,15 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if path == "sources" && r.Method == http.MethodPost {
-		h.importSource(w, r)
+	if r.Method == http.MethodPost && (path == "sources" || path == "sources/pick") {
+		if !h.readSourceForm(w, r) {
+			return
+		}
+		if path == "sources/pick" {
+			h.pickSourceDirectory(w, r)
+		} else {
+			h.importSource(w, r)
+		}
 		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -163,21 +192,30 @@ func serveAsset(w http.ResponseWriter, r *http.Request, contentType, text string
 	}
 }
 
-// importSource adds a verified source without writing to any delivery directory.
-func (h *handler) importSource(w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Origin") != "http://"+h.host {
+// readSourceForm verifies the shared boundary for source registration and the native picker.
+func (h *handler) readSourceForm(w http.ResponseWriter, r *http.Request) bool {
+	if !canImportSources(r) {
+		http.Error(w, "Source registration is only available on loopback", http.StatusForbidden)
+		return false
+	}
+	if r.Header.Get("Origin") != "http://"+r.Host {
 		http.Error(w, "Invalid Origin", http.StatusForbidden)
-		return
+		return false
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 8192)
 	if err := r.ParseForm(); err != nil {
 		h.overview(w, r, http.StatusBadRequest, "无法读取导入表单")
-		return
+		return false
 	}
 	if subtle.ConstantTimeCompare([]byte(r.PostForm.Get("token")), []byte(h.token)) != 1 {
 		http.Error(w, "Invalid form token", http.StatusForbidden)
-		return
+		return false
 	}
+	return true
+}
+
+// importSource adds a verified source without writing to any delivery directory.
+func (h *handler) importSource(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimSpace(r.PostForm.Get("path"))
 	if !filepath.IsAbs(path) {
 		h.overview(w, r, http.StatusBadRequest, "请输入本机绝对目录路径")

@@ -21,7 +21,8 @@ func TestCoordinationAcrossProcesses(t *testing.T) {
 	t.Run("delivery writers reject concurrent stale patches", func(t *testing.T) {
 		dir := t.TempDir()
 		delivery := filepath.Join(dir, "delivery.json")
-		initial := `{"name":"demo","status":"init","history":[{"id":"original"}]}`
+		const original = `{"id":"s0","from":null,"to":"init","at":"2026-01-01T00:00:00Z","reason":"original","evidence":"fixture"}`
+		initial := `{"schema_version":2,"name":"demo","status":"init","history":[` + original + `],"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z","activities":[]}`
 		writeFixtureFile(t, delivery, initial)
 		alias := filepath.Join(t.TempDir(), "alias")
 		if err := os.Symlink(dir, alias); err != nil {
@@ -31,7 +32,7 @@ func TestCoordinationAcrossProcesses(t *testing.T) {
 		results := make(chan error, 2)
 		for i, path := range []string{delivery, filepath.Join(alias, "delivery.json")} {
 			patch := filepath.Join(dir, fmt.Sprintf("patch-%d.json", i))
-			writeFixtureFile(t, patch, fmt.Sprintf(`{"status":"analyzing_requirement","history":[{"id":"original"},{"id":"writer-%d","reason":"Start analysis","evidence":"fixture"}]}`, i))
+			writeFixtureFile(t, patch, fmt.Sprintf(`{"status":"analyzing_requirement","history":[%s,{"reason":"writer-%d started analysis","evidence":"fixture"}]}`, original, i))
 			go func() {
 				<-start
 				results <- exec.Command(binary, "delivery-update", "--delivery", path, "--patch", patch,
@@ -58,7 +59,7 @@ func TestCoordinationAcrossProcesses(t *testing.T) {
 		dir := t.TempDir()
 		repo, _ := newFixtureRepository(t, dir)
 		delivery, graph := filepath.Join(dir, "delivery.json"), filepath.Join(dir, "job.json")
-		initial := withDesignGate(t, dir, fmt.Sprintf(`{"name":"demo","status":"developing","control":{"project":"job.json"},"repositories":[{"worktree":%q}]}`, repo))
+		initial := withDesignGate(t, dir, fmt.Sprintf(`{"name":"demo","status":"developing","control":{"job":"job.json"},"repositories":[{"worktree":%q}]}`, repo))
 		writeFixtureFile(t, delivery, initial)
 		writeFixtureFile(t, graph, fmt.Sprintf(`{"version":1,"name":"demo","tasks":[{"id":"old","repo":%q,"status":"skipped"}]}`, repo))
 		patch, task := filepath.Join(dir, "patch.json"), filepath.Join(dir, "task.json")
@@ -66,7 +67,7 @@ func TestCoordinationAcrossProcesses(t *testing.T) {
 		writeFixtureFile(t, task, fmt.Sprintf(`{"id":"new","repo":%q,"status":"pending"}`, repo))
 		advance := exec.Command(binary, "delivery-update", "--delivery", delivery, "--patch", patch,
 			"--expected-sha256", fmt.Sprintf("%x", sha256.Sum256([]byte(initial))))
-		add := exec.Command(binary, "task-add", "--delivery", delivery, "--project", graph, "--task-file", task)
+		add := exec.Command(binary, "task-add", "--delivery", delivery, "--job", graph, "--task-file", task)
 		type outcome struct {
 			output string
 			err    error
@@ -162,7 +163,7 @@ func TestCoordinationAcrossProcesses(t *testing.T) {
 		delivery := writeTaskDeliveryFixture(t, project)
 		call := func(success bool, command string, args ...string) string {
 			t.Helper()
-			out, err := exec.Command(binary, append([]string{command, "--project", project, "--delivery", delivery}, args...)...).CombinedOutput()
+			out, err := exec.Command(binary, append([]string{command, "--job", project, "--delivery", delivery}, args...)...).CombinedOutput()
 			if (err == nil) != success {
 				t.Fatalf("%s: success = %t, want %t: %s", command, err == nil, success, out)
 			}
@@ -205,7 +206,7 @@ func TestCoordinationAcrossProcesses(t *testing.T) {
 
 	t.Run("decision replays append only one record", func(t *testing.T) {
 		project, call := newCoordinationFixture(t, binary)
-		args := []string{"--project", project, "--delivery", filepath.Join(filepath.Dir(project), "delivery.json"), "--id", "D1", "--task", "first", "--original", "old", "--problem", "problem", "--choice", "new"}
+		args := []string{"--job", project, "--delivery", filepath.Join(filepath.Dir(project), "delivery.json"), "--id", "D1", "--task", "first", "--original", "old", "--problem", "problem", "--choice", "new"}
 		start := make(chan struct{})
 		results := make(chan error, 2)
 		for range 2 {
@@ -234,7 +235,7 @@ func TestCoordinationAcrossProcesses(t *testing.T) {
 		for _, task := range []string{"first", "alias"} {
 			go func() {
 				<-start
-				if err := exec.Command(binary, "claim", "--project", project, "--delivery", filepath.Join(filepath.Dir(project), "delivery.json"), "--task", task, "--owner", task).Run(); err != nil {
+				if err := exec.Command(binary, "claim", "--job", project, "--delivery", filepath.Join(filepath.Dir(project), "delivery.json"), "--task", task, "--owner", task).Run(); err != nil {
 					results <- ""
 					return
 				}
@@ -294,7 +295,7 @@ func newCoordinationFixture(t *testing.T, binary string) (string, func(bool, str
 	delivery := writeTaskDeliveryFixture(t, project)
 	return project, func(success bool, command string, args ...string) string {
 		t.Helper()
-		base := []string{command, "--project", project}
+		base := []string{command, "--job", project}
 		if command == "claim" || command == "complete" || command == "skip" || command == "decide" {
 			base = append(base, "--delivery", delivery)
 		}

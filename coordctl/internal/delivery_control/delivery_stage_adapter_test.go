@@ -55,7 +55,9 @@ func TestDeliveryStageEvidence(t *testing.T) {
 		{"design basis missing at repository preparation", "design_confirmed", "preparing_repos", "design requirement baseline"},
 		{"deferral is not design approval", "awaiting_design_review", "design_confirmed", "design approval"},
 		{"prepared branch contains pinned baseline", "preparing_repos", "repos_ready", ""},
-		{"legacy worktree and baseline fields", "preparing_repos", "repos_ready", ""},
+		{"legacy repository identifier", "preparing_repos", "repos_ready", "requires an alias"},
+		{"legacy worktree field", "preparing_repos", "repos_ready", "worktree"},
+		{"legacy baseline field", "preparing_repos", "repos_ready", "baseline"},
 		{"wrong branch", "preparing_repos", "repos_ready", "branch"},
 		{"baseline is outside current branch", "preparing_repos", "repos_ready", "baseline"},
 		{"missing worktree", "preparing_repos", "repos_ready", "worktree"},
@@ -110,9 +112,14 @@ func TestDeliveryStageEvidence(t *testing.T) {
 				delete(approvals[1], "requirement_version")
 			case "deferral is not design approval":
 				approvals[1]["design_check_ids"] = []string{"contract"}
-			case "legacy worktree and baseline fields":
-				repo["worktree_path"], repo["baseline_commit"] = repoPath, base
+			case "legacy repository identifier":
+				repo["repo"] = repo["alias"]
+				delete(repo, "alias")
+			case "legacy worktree field":
+				repo["worktree_path"] = repoPath
 				delete(repo, "worktree")
+			case "legacy baseline field":
+				repo["baseline_commit"] = base
 				delete(repo, "base_commit")
 			case "wrong branch":
 				repo["branch"] = "other"
@@ -154,14 +161,19 @@ func TestDeliveryStageEvidence(t *testing.T) {
 			case "same stage can preserve incomplete historical evidence":
 				delete(record, "integration_validation")
 			}
-			record["control"] = map[string]string{"project": "job.json"}
+			record["control"] = map[string]string{"job": "job.json"}
 			writeJSONFixture(t, filepath.Join(dir, "job.json"), Project{Version: 1, Name: "demo", Tasks: []Task{task}})
 			path := filepath.Join(dir, "delivery.json")
-			before := writeJSONFixture(t, path, record)
 			patch := []byte(`{"status":"` + tc.to + `","history":` + stageHistoryFixture + `}`)
-			if tc.from == tc.to {
+			switch tc.name {
+			case "requirement approved":
+				patch = documentConfirmationPatchFixture(t, dir, "requirement", record, approvals[0])
+			case "design approved":
+				patch = documentConfirmationPatchFixture(t, dir, "design", record, approvals[1])
+			case "same stage can preserve incomplete historical evidence":
 				patch = []byte(`{"note":"historic fact"}`)
 			}
+			before := writeJSONFixture(t, path, record)
 			if tc.name == "new pending decision and completion cannot both win" {
 				added := make(chan error, 1)
 				start := make(chan struct{})
@@ -223,7 +235,7 @@ func TestDeliveryStageTransitions(t *testing.T) {
 		{name: "empty graph prevents verification", from: "developing", to: "verifying", tasks: []Task{}, wantError: "non-empty"},
 		{name: "cannot swap to a terminal graph", from: "developing", to: "verifying", repoint: true, wantError: "cannot change the registered task graph"},
 		{name: "terminal graph permits verification", from: "developing", to: "verifying", tasks: []Task{{ID: "a", Status: "skipped"}}},
-		{name: "legacy release moves to verification", from: "releasing", to: "verifying", tasks: []Task{{ID: "a", Status: "skipped"}}},
+		{name: "retired release cannot move to verification", from: "releasing", to: "verifying", tasks: []Task{{ID: "a", Status: "skipped"}}, wantError: "delivery_transition"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -231,7 +243,7 @@ func TestDeliveryStageTransitions(t *testing.T) {
 			record := designFixture(t, dir)
 			record["status"], record["resume_status"] = tc.from, tc.resume
 			record["history"] = []any{map[string]any{"event": "legacy", "value": json.Number("9007199254740993")}}
-			record["control"] = map[string]string{"project": "job.json"}
+			record["control"] = map[string]string{"job": "job.json"}
 			if tc.to == "blocked" {
 				delete(record, "design_checks")
 			}
@@ -252,7 +264,7 @@ func TestDeliveryStageTransitions(t *testing.T) {
 				patch["resume_status"] = tc.proposedResume
 			}
 			if tc.repoint {
-				patch["control"] = map[string]string{"project": "other.json"}
+				patch["control"] = map[string]string{"job": "other.json"}
 			}
 			data, err := json.Marshal(patch)
 			if err != nil {
@@ -309,7 +321,7 @@ func TestDeliveryStageTransitions(t *testing.T) {
 
 func TestDeliveryStageHistoryRejectsReplacementAndSameStageAppend(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "delivery.json")
-	before := []byte(`{"status":"init","history":[{"event":"original","n":9007199254740993}]}`)
+	before := []byte(`{"schema_version":2,"status":"init","history":[{"event":"original","n":9007199254740993}]}`)
 	if err := os.WriteFile(path, before, 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -136,7 +136,9 @@ th[aria-sort="ascending"] .sort-asc,th[aria-sort="descending"] .sort-desc{color:
 .import{width:min(100% - 28px,520px);max-height:calc(100dvh - 32px);padding:0;border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow-overlay);background:var(--white);color:var(--ink)}
 .import:modal{overscroll-behavior:contain}.import::backdrop{background:#18181b70;overflow:hidden;overscroll-behavior:contain}
 .panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:16px var(--inset);border-bottom:1px solid var(--line);background:var(--white)}
-.panel-head h1{font-size:1.25rem}.import-form{display:grid;gap:10px;padding:18px var(--inset) 22px}.import-form button{justify-self:end;margin-block-start:6px}
+.panel-head h1{font-size:1.25rem}.import-form{display:grid;gap:10px;padding:18px var(--inset) 22px}.import-form>button{justify-self:end;margin-block-start:6px}
+.source-path-row{display:flex;align-items:stretch;gap:8px}.source-path-row input{flex:1;min-width:0}.source-path-row button{flex:none}
+#source-picker-status:empty{margin-block-end:-10px}
 .import-form fieldset{padding:0;border:0;margin:0 0 6px;display:flex;gap:8px;flex-wrap:wrap}.import-form legend{margin-block-end:6px;color:var(--muted);font-size:13px;font-weight:650}
 .import-form fieldset label{display:flex;align-items:center;gap:5px;min-height:38px;border:1px solid var(--line);padding:5px 9px;border-radius:var(--control-radius);cursor:pointer}
 .import-form fieldset label:has(:checked){background:var(--action-soft);color:var(--ink);border-color:var(--input-line)}
