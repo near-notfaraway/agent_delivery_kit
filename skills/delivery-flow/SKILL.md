@@ -161,4 +161,4 @@ go -C "$KIT_DIR/coordctl" build -o "$COORD" .
 
 ## 10. 需求完成后的归档与清理
 
-整体完成时，在同一轮沿原入口启动[交付收尾](references/delivery_closeout.md)，推进归档与清理，不等用户另提清理请求。仅收尾请求按同一入口核对本次范围。开发中的局部清理按[临时资源生命周期](../_shared/references/artifact_management.md#4-临时资源生命周期)处理，沿用当前阶段。
+整体完成时，在同一轮沿原入口执行[交付收尾](references/delivery_closeout.md)，以收尾步骤中的[核验和用户交接](references/delivery_closeout.md#6-核验实际结果并交接)作为本轮的返回条件。仅收尾请求按同一入口核对本次范围。开发中的局部清理按[临时资源生命周期](../_shared/references/artifact_management.md#4-临时资源生命周期)处理，沿用当前阶段。
