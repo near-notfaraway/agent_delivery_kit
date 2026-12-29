@@ -32,6 +32,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		flags.SetOutput(stderr)
 		delivery := flags.String("delivery", "", "path to delivery JSON")
 		patchPath := flags.String("patch", "", "path to JSON merge patch")
+		activityPath := flags.String("activity-file", "", "path to one stage activity JSON object")
 		correction := flags.String("correction", "", "existing correction ID to record")
 		commit := flags.String("commit", "", "full local correction commit SHA")
 		pushEvidence := flags.String("push-evidence", "", "verified push result JSON, relative to delivery")
@@ -40,9 +41,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		if *delivery == "" || *expected == "" || flags.NArg() != 0 ||
-			(*patchPath == "" && (*correction == "" || *commit == "")) ||
+			(*patchPath == "" && (*correction == "" || *commit == "" || *activityPath != "")) ||
 			(*patchPath != "" && (*correction != "" || *commit != "" || *pushEvidence != "")) {
-			fmt.Fprintln(stderr, "usage: coordctl delivery-update --delivery <path> --expected-sha256 <digest|absent> (--patch <path> | --correction <id> --commit <sha> [--push-evidence <path>])")
+			fmt.Fprintln(stderr, "usage: coordctl delivery-update --delivery <path> --expected-sha256 <digest|absent> (--patch <path> [--activity-file <path>] | --correction <id> --commit <sha> [--push-evidence <path>])")
 			return 2
 		}
 		if *correction != "" {
@@ -58,7 +59,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		if err := delivery_control.UpdateDelivery(*delivery, patch, *expected); err != nil {
+		var activity []byte
+		if *activityPath != "" {
+			activity, err = os.ReadFile(*activityPath)
+			if err != nil {
+				fmt.Fprintln(stderr, err)
+				return 1
+			}
+			if len(activity) == 0 {
+				activity = []byte(" ")
+			}
+		}
+		if err := delivery_control.UpdateDeliveryWithActivity(*delivery, patch, *expected, activity); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}

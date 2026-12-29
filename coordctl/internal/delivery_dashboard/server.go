@@ -215,5 +215,5 @@ func (h *handler) importSource(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.register(source)
-	http.Redirect(w, r, fmt.Sprintf("%s?stage=all&added=%d&existing=%d&failed=%d", h.prefix, added, len(usable)-added, len(found)-len(usable)), http.StatusSeeOther)
+	http.Redirect(w, r, fmt.Sprintf("%s?added=%d&existing=%d&failed=%d", h.prefix, added, len(usable)-added, len(found)-len(usable)), http.StatusSeeOther)
 }

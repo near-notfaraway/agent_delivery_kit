@@ -26,6 +26,11 @@ func writeFixture(t *testing.T, root, name, body string) {
 	}
 }
 
+func writeDeliveryFixture(t *testing.T, root, name, body string) {
+	t.Helper()
+	writeFixture(t, root, name, dashboardFixture(t, body))
+}
+
 func send(t *testing.T, h http.Handler, method, path, origin string, form url.Values, code int) *httptest.ResponseRecorder {
 	t.Helper()
 	var body io.Reader
@@ -58,10 +63,10 @@ func assertText(t *testing.T, body string, want ...string) {
 
 func TestOverviewImportAndRefresh(t *testing.T) {
 	root, extra := t.TempDir(), t.TempDir()
-	writeFixture(t, root, "a/delivery.json", `{"name":"old-status","status":"repos_ready"}`)
+	writeDeliveryFixture(t, root, "a/delivery.json", `{"name":"old-status","status":"repos_ready"}`)
 	writeFixture(t, root, "a/validation/snapshot/delivery.json", `{"name":"exclude-snapshot","status":"completed"}`)
 	writeFixture(t, root, "broken/delivery.json", `{`)
-	writeFixture(t, extra, "delivery.json", `{"name":"added-source","status":"preparing_control"}`)
+	writeDeliveryFixture(t, extra, "delivery.json", `{"name":"added-source","status":"preparing_control"}`)
 	h, err := NewHandler("127.0.0.1:8888", "/session/", []Source{{Kind: "workspace", Path: root}})
 	if err != nil {
 		t.Fatal(err)
@@ -85,13 +90,14 @@ func TestOverviewImportAndRefresh(t *testing.T) {
 	send(t, h, "POST", "/session/sources", "http://127.0.0.1:8888", bad, 403)
 	bad.Set("token", fields[1])
 	bad.Set("path", "relative/path")
-	send(t, h, "POST", "/session/sources", "http://127.0.0.1:8888", bad, 400)
+	feedback := send(t, h, "POST", "/session/sources?page=999", "http://127.0.0.1:8888", bad, 400)
+	assertText(t, feedback.Body.String(), "请输入本机绝对目录路径", "1–1")
 	w := send(t, h, "POST", "/session/sources", "http://127.0.0.1:8888", form, 303)
 	if !strings.HasPrefix(w.Header().Get("Location"), "/session/") {
 		t.Fatal("missing return to overview")
 	}
 	send(t, h, "POST", "/session/sources", "http://127.0.0.1:8888", form, 303)
-	writeFixture(t, extra, "valid/delivery.json", `{"name":"another-requirement","status":"completed"}`)
+	writeDeliveryFixture(t, extra, "valid/delivery.json", `{"name":"another-requirement","status":"completed"}`)
 	writeFixture(t, extra, "invalid/delivery.json", `{`)
 	form.Set("kind", "workspace")
 	imported := send(t, h, "POST", "/session/sources", "http://127.0.0.1:8888", form, 303)
@@ -103,7 +109,7 @@ func TestOverviewImportAndRefresh(t *testing.T) {
 	if strings.Count(overview, "added-source") != 1 || strings.Contains(overview, "old-status") {
 		t.Fatal("status filter or import deduplication failed")
 	}
-	writeFixture(t, extra, "delivery.json", `{"name":"changed-source","status":"developing"}`)
+	writeDeliveryFixture(t, extra, "delivery.json", `{"name":"changed-source","status":"developing"}`)
 	overview = send(t, h, "GET", "/session/?stage=developing", "", nil, 200).Body.String()
 	assertText(t, overview, "changed-source")
 	send(t, h, "GET", "/other/", "", nil, 404)
@@ -117,13 +123,13 @@ func TestOverviewImportAndRefresh(t *testing.T) {
 
 func TestDetailsKeepHistoryAndBindDocumentBytes(t *testing.T) {
 	root := t.TempDir()
-	body := "# Frozen document\n\n<script>bad()</script>\n\n![external](https://example.invalid/a.png)\n\n[link](https://example.invalid/)"
+	body := "# Frozen document\n\n## Repeat heading\n\n## Repeat heading\n\n<script>bad()</script>\n\n![external](https://example.invalid/a.png)\n\n[link](https://example.invalid/)"
 	writeFixture(t, root, "a/frozen.md", body)
 	writeFixture(t, root, "a/requirement.md", "# Current draft")
-	writeFixture(t, root, "a/delivery.json", fmt.Sprintf(`{
+	writeDeliveryFixture(t, root, "a/delivery.json", fmt.Sprintf(`{
 		"name":"history-view","status":"verifying","documents":{"requirement":{"path":"requirement.md","version":"v2"}},
 		"history":[{"to":"requirement_confirmed","at":"2026-12-20T12:00:00Z","approval_id":"rq"},
-			{"from":"developing","to":"verifying","reason":"first round"},{"from":"verifying","to":"developing","reason":"rework reason"},{"from":"developing","to":"verifying","reason":"second round"}],
+			{"to":"developing","at":"2026-12-20T13:00:00Z"},{"to":"verifying","at":"2026-12-20T13:00:00Z","reason":"first round"},{"to":"developing","at":"2026-12-20T13:00:00Z","reason":"rework reason"},{"to":"verifying","at":"2026-12-20T13:00:00Z","reason":"second round"}],
 		"approvals":[{"id":"rq","stage":"requirement","version":"v1","at":"2026-12-20T12:00:00Z","reviewer":"user","evidence":"approved","document_snapshot":"frozen.md","content_sha256":"%x"}]
 	}`, sha256.Sum256([]byte(body))))
 	h, err := NewHandler("127.0.0.1:8888", "/session/", []Source{{Kind: "workspace", Path: root}})
@@ -137,19 +143,30 @@ func TestDetailsKeepHistoryAndBindDocumentBytes(t *testing.T) {
 	}
 	page := send(t, h, "GET", details[1], "", nil, 200).Body.String()
 	assertText(t, page, "first round", "rework reason", "second round", "verifying", "requirement_confirmed")
-	nodes := regexp.MustCompile(`href="([^"]+\?node=[^"]+)"`).FindAllStringSubmatch(page, -1)
-	if len(nodes) < 4 {
-		t.Fatal("missing event links")
-	}
-	node := nodes[0][1]
+	node := details[1] + "?node=s1"
 	preview := send(t, h, "GET", node, "", nil, 200).Body.String()
-	assertText(t, preview, "Frozen document", "当时确认稿", "v1", "href=\"https://example.invalid/\"")
-	if strings.Contains(preview, "<script>bad()") || strings.Contains(preview, "<img") {
+	assertText(t, preview, "查看当时确认稿 v1", "查看当前稿 v2", "2026-12-20 20:00:00", "流转依据", `aria-label="关闭详情"`)
+	for _, unwanted := range []string{"Frozen document", "阅读全文", "预览正文"} {
+		if strings.Contains(preview, unwanted) {
+			t.Fatalf("sidebar exposed %q", unwanted)
+		}
+	}
+	reader := send(t, h, "GET", node+"&mode=read&q=history-view&stage=verifying", "", nil, 200).Body.String()
+	assertText(t, reader, "返回原节点", "当时确认稿", "正文版本 v1", `id="heading-2"`, `id="heading-3"`, `href="#heading-2"`, `href="#heading-3"`, "stage=verifying#reader-open", `href="https://example.invalid/"`)
+	if strings.Contains(reader, "状态流转") || strings.Contains(reader, "Current draft") {
+		t.Fatal("a dedicated historical reader must only show the approved text")
+	}
+	working := send(t, h, "GET", details[1]+"?material=requirement&mode=read", "", nil, 200).Body.String()
+	assertText(t, working, "当前工作稿", "正文版本 v2", "Current draft")
+	if strings.Contains(reader, "<script>bad()") || strings.Contains(reader, "<img") {
 		t.Fatal("unsafe or remote document markup was rendered")
 	}
 	writeFixture(t, root, "a/frozen.md", "# Replaced")
 	preview = send(t, h, "GET", node, "", nil, 200).Body.String()
-	assertText(t, preview, "Current draft", "无法核实或读取当时版本")
+	assertText(t, preview, "查看当前稿", "快照摘要不符")
+	if strings.Contains(preview, "Current draft") {
+		t.Fatal("historical confirmation fell back to working draft")
+	}
 	if err := os.Remove(filepath.Join(root, "a", "requirement.md")); err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +175,7 @@ func TestDetailsKeepHistoryAndBindDocumentBytes(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(root, "a", "requirement.md")); err != nil {
 		t.Fatal(err)
 	}
-	preview = send(t, h, "GET", node, "", nil, 200).Body.String()
+	preview = send(t, h, "GET", details[1]+"?material=requirement&mode=read", "", nil, 200).Body.String()
 	if strings.Contains(preview, "OUTSIDE_CONTENT") {
 		t.Fatal("escaped document root")
 	}
@@ -170,34 +187,36 @@ func TestTaskInformationUsesScopedLegacyGraph(t *testing.T) {
 	foreign := t.TempDir()
 	outside := filepath.Join(foreign, "job.json")
 	writeFixture(t, foreign, "job.json", `{"version":1,"name":"unsafe","tasks":[{"id":"OUTSIDE_TASK","repo":"/tmp/repo","status":"claimed"}]}`)
-	writeFixture(t, root, "safe/delivery.json", `{"name":"legacy-test","status":"developing","control":{"project":"control/project.json"},"history":[{"to":"repos_ready"},{"to":"control_ready"},{"to":"developing","reason":"scope check"}],"repositories":[{"alias":"demo-repo","branch":"feat/job","base_ref":"origin/main","baseline_commit":"baseline-hash"}]}`)
+	writeDeliveryFixture(t, root, "safe/delivery.json", `{"name":"legacy-test","status":"developing","control":{"project":"control/project.json"},"history":[{"to":"repos_ready"},{"to":"control_ready"},{"to":"developing","reason":"scope check"}],"repositories":[{"alias":"demo-repo","branch":"feat/job","base_ref":"origin/main","baseline_commit":"baseline-hash"}]}`)
 	writeFixture(t, root, "safe/control/project.json", `{"version":1,"name":"legacy-test","tasks":[{"id":"prerequisite","repo":"/tmp/repo","status":"claimed"},{"id":"blocked-task","repo":"/tmp/repo","status":"pending","depends_on":["prerequisite"]}]}`)
 	writeFixture(t, root, "safe/control/decisions.jsonl", `{"id":"decision-id","task_id":"blocked-task","needs_approval":true}`)
-	writeFixture(t, root, "unsafe/delivery.json", fmt.Sprintf(`{"name":"unsafe","status":"developing","control":{"job":%q}}`, outside))
+	writeDeliveryFixture(t, root, "unsafe/delivery.json", fmt.Sprintf(`{"name":"unsafe","status":"developing","control":{"job":%q}}`, outside))
 	h, err := NewHandler("127.0.0.1:8888", "/session/", []Source{{Kind: "workspace", Path: root}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	page := send(t, h, "GET", "/session/", "", nil, 200).Body.String()
 	detailURL := func(name string) string {
-		match := regexp.MustCompile(`href="(/session/deliveries/[^"]+)">` + name).FindStringSubmatch(page)
+		match := regexp.MustCompile(`href="(/session/deliveries/[^"]+)" data-delivery-link><span>` + regexp.QuoteMeta(name)).FindStringSubmatch(page)
 		if len(match) != 2 {
 			t.Fatalf("no detail link for %s", name)
 		}
 		return match[1]
 	}
 	safe := detailURL("legacy-test")
-	detail := send(t, h, "GET", safe, "", nil, 200).Body.String()
-	nodes := regexp.MustCompile(`href="([^"]+\?node=[^"]+)"`).FindAllStringSubmatch(detail, -1)
-	if len(nodes) < 3 {
-		t.Fatal("missing repository, control or task node")
+	filtered := send(t, h, "GET", "/session/?q=decision-id", "", nil, 200).Body.String()
+	assertText(t, filtered, "1 项需求", "确认决策", "#"+decisionAnchor("decision-id"))
+	if strings.Contains(filtered, ">决策 decision-id<") {
+		t.Fatal("raw decision ID should not be a table action label")
 	}
-	repo := send(t, h, "GET", nodes[0][1], "", nil, 200).Body.String()
+	detail := send(t, h, "GET", safe, "", nil, 200).Body.String()
+	assertText(t, detail, "scope check")
+	repo := send(t, h, "GET", safe+"?node=s1", "", nil, 200).Body.String()
 	assertText(t, repo, "demo-repo", "feat/job", "origin/main", "baseline-hash")
-	tasks := send(t, h, "GET", nodes[2][1], "", nil, 200).Body.String()
+	tasks := send(t, h, "GET", safe+"?material=tasks", "", nil, 200).Body.String()
 	assertText(t, tasks, "blocked-task", "decision-id", "等待前置任务：prerequisite")
 	unsafe := detailURL("unsafe")
-	view := send(t, h, "GET", unsafe+"?node=current", "", nil, 200).Body.String()
+	view := send(t, h, "GET", unsafe+"?material=tasks", "", nil, 200).Body.String()
 	assertText(t, view, "任务图不可用")
 	if strings.Contains(view, "OUTSIDE_TASK") {
 		t.Fatal("out-of-directory task graph was read")
@@ -208,10 +227,13 @@ func TestFlowShowsRecentTransitionsAndKeepsOlderSelection(t *testing.T) {
 	root := t.TempDir()
 	var history []string
 	for i := 1; i <= 24; i++ {
-		// Repeated destinations are separate events; their recorded order is authoritative.
-		history = append(history, fmt.Sprintf(`{"from":"developing","to":"verifying","reason":"reason-%02d","evidence":"evidence-%02d"}`, i, i))
+		stage := "verifying"
+		if i%2 != 0 {
+			stage = "developing"
+		}
+		history = append(history, fmt.Sprintf(`{"to":%q,"reason":"reason-%02d","evidence":"evidence-%02d"}`, stage, i, i))
 	}
-	writeFixture(t, root, "a/delivery.json", `{"name":"flow-list","status":"verifying","history":[`+strings.Join(history, ",")+`]}`)
+	writeDeliveryFixture(t, root, "a/delivery.json", `{"name":"flow-list","status":"verifying","history":[`+strings.Join(history, ",")+`]}`)
 	h, err := NewHandler("127.0.0.1:8888", "/session/", []Source{{Kind: "workspace", Path: root}})
 	if err != nil {
 		t.Fatal(err)
@@ -222,28 +244,32 @@ func TestFlowShowsRecentTransitionsAndKeepsOlderSelection(t *testing.T) {
 	first, last := strings.Index(body, "reason-15"), strings.Index(body, "reason-24")
 	if first < 0 || last <= first || strings.Count(body, "reason-24") != 1 ||
 		strings.Contains(body, "reason-14") || strings.Contains(body, "evidence-24") ||
-		strings.Count(body, `id="event-`) != 10 {
+		strings.Count(body, `id="event-`) != 11 {
 		t.Fatal("expected one list with the latest ten transitions and their reasons only")
 	}
 	assertText(t, body, "状态流转", "加载更早记录", "<strong>集成验收</strong>")
 	if strings.Contains(body, "代码开发 → 集成验收") {
 		t.Fatal("flow rows should only name the entered state")
 	}
+	creation := send(t, h, "GET", path+"?node=s0", "", nil, 200).Body.String()
+	if strings.Count(creation, `id="event-`) != 11 || !strings.Contains(creation, "共 24 次流转") {
+		t.Fatal("selecting creation should not consume or expand the transition page")
+	}
 	older := regexp.MustCompile(`class="secondary flow-more" href="([^"]+)"`).FindStringSubmatch(body)
 	if len(older) != 2 {
 		t.Fatal("missing progressively enhanced older-page link")
 	}
 	body = send(t, h, "GET", older[1], "", nil, 200).Body.String()
-	if strings.Count(body, `id="event-`) != 20 || !strings.Contains(body, "reason-05") || strings.Contains(body, "reason-04") {
+	if strings.Count(body, `id="event-`) != 21 || !strings.Contains(body, "reason-05") || strings.Contains(body, "reason-04") {
 		t.Fatal("expected the next ten transitions in the same list")
 	}
 	body = send(t, h, "GET", path+"?history=1", "", nil, 200).Body.String()
-	if strings.Count(body, `id="event-`) != 24 {
+	if strings.Count(body, `id="event-`) != 25 {
 		t.Fatal("legacy history URL should retain access to all events")
 	}
 	nodes := regexp.MustCompile(`id="event-([^"]+)"`).FindAllStringSubmatch(body, -1)
-	body = send(t, h, "GET", path+"?node="+nodes[0][1], "", nil, 200).Body.String()
-	assertText(t, body, `id="event-`+nodes[0][1]+`"`, "evidence-01", "关闭详情", "<dt>来自</dt><dd>代码开发</dd>")
+	body = send(t, h, "GET", path+"?node="+nodes[1][1], "", nil, 200).Body.String()
+	assertText(t, body, `id="event-`+nodes[1][1]+`"`, "evidence-01", "关闭详情", "来自 已初始化")
 	if strings.Contains(body, "evidence-24") {
 		t.Fatal("only the selected event's full evidence should be rendered")
 	}
@@ -255,9 +281,9 @@ func TestStageDetailsSelectSourcesReviewAndConfirmedContent(t *testing.T) {
 	writeFixture(t, root, "a/sources/index.md", "# REQUIREMENT_SOURCE")
 	writeFixture(t, root, "a/requirement.md", "# CURRENT_REVIEW")
 	writeFixture(t, root, "a/confirmed.md", frozen)
-	writeFixture(t, root, "a/delivery.json", fmt.Sprintf(`{"name":"detail-stages","status":"blocked","resume_status":"verifying",
+	writeDeliveryFixture(t, root, "a/delivery.json", fmt.Sprintf(`{"name":"detail-stages","status":"blocked","resume_status":"verifying",
 		"documents":{"requirement":{"path":"requirement.md","version":"v2","review_status":"awaiting_review","revisions":[{"version":"v0","change":"REVISION_NOTE"}]}},
-		"history":[{"to":"analyzing_requirement"},{"to":"awaiting_requirement_review"},{"to":"requirement_confirmed","at":"2026-12-20T12:00:00Z","approval_id":"r"},{"from":"verifying","to":"blocked"}],
+		"history":[{"to":"analyzing_requirement"},{"to":"awaiting_requirement_review","reason":"v0.1 送审"},{"to":"requirement_confirmed","at":"2026-12-20T12:00:00Z","approval_id":"r"},{"to":"verifying","at":"2026-12-20T13:00:00Z"},{"to":"blocked","at":"2026-12-20T13:00:00Z"}],
 		"blockers":[{"id":"all","reason":"STAGE_BLOCK","unblock_condition":"UNBLOCK_STEP"}],
 		"approvals":[{"id":"r","stage":"requirement","version":"v1","at":"2026-12-20T12:00:00Z","reviewer":"user","evidence":"approved","document_snapshot":"confirmed.md","content_sha256":"%x"}]}`, sha256.Sum256([]byte(frozen))))
 	h, err := NewHandler("127.0.0.1:8888", "/session/", []Source{{Kind: "workspace", Path: root}})
@@ -266,25 +292,26 @@ func TestStageDetailsSelectSourcesReviewAndConfirmedContent(t *testing.T) {
 	}
 	overview := send(t, h, "GET", "/session/", "", nil, 200).Body.String()
 	path := regexp.MustCompile(`href="(/session/deliveries/[^"]+)"`).FindStringSubmatch(overview)[1]
-	body := send(t, h, "GET", path, "", nil, 200).Body.String()
-	nodes := regexp.MustCompile(`href="([^"]+\?node=[^"]+)"`).FindAllStringSubmatch(body, -1)
-	if len(nodes) != 4 {
-		t.Fatalf("want four stage nodes, got %d", len(nodes))
-	}
 	side := func(i int) string {
-		page := send(t, h, "GET", nodes[i][1], "", nil, 200).Body.String()
-		_, result, ok := strings.Cut(page, `<aside class="surface inspector"`)
+		page := send(t, h, "GET", fmt.Sprintf("%s?node=s%d", path, i), "", nil, 200).Body.String()
+		_, result, ok := strings.Cut(page, `<aside class="surface inspector`)
 		if !ok {
 			t.Fatal("missing sidebar")
 		}
 		return result
 	}
-	analysis := side(0)
-	assertText(t, analysis, "需求来源", "REQUIREMENT_SOURCE")
-	if strings.Contains(analysis, "CURRENT_REVIEW") {
-		t.Fatal("analysis should show sources, not the review draft")
+	analysis := side(1)
+	assertText(t, analysis, "查看需求来源")
+	if strings.Contains(analysis, "CURRENT_REVIEW") || strings.Contains(analysis, "REQUIREMENT_SOURCE") {
+		t.Fatal("analysis should link to sources without embedding document text")
 	}
-	assertText(t, side(1), "CURRENT_REVIEW", "历史版本", "REVISION_NOTE", "v1")
-	assertText(t, side(2), "ORIGINAL_CONFIRMED", "当时确认稿")
-	assertText(t, side(3), "阶段暂停", "集成验收", "STAGE_BLOCK", "UNBLOCK_STEP")
+	waiting := side(2)
+	assertText(t, waiting, "v0.1 送审", "评审材料", `class="muted">未登记该节点的送审快照`, "查看当前稿 v2", "版本记录", "REVISION_NOTE", "v1")
+	if strings.Contains(waiting, "CURRENT_REVIEW") || strings.Contains(waiting, "查看当时送审稿") {
+		t.Fatal("historical review must not substitute a working draft")
+	}
+	current := send(t, h, "GET", path+"?node=s2&draft=1&limit=20&mode=read", "", nil, 200).Body.String()
+	assertText(t, current, "CURRENT_REVIEW", "正文版本 v2", "node=s2#reader-current")
+	assertText(t, side(3), "查看当时确认稿 v1")
+	assertText(t, side(5), "阶段暂停", "集成验收", "STAGE_BLOCK", "UNBLOCK_STEP")
 }

@@ -74,6 +74,8 @@ go -C "$KIT_DIR/coordctl" build -o "$COORD" .
 
 ## 4. 需求分析与技术评审
 
+收到可交用户的整稿或整稿确认时，按[送审与确认交接](references/delivery_records.md#送审与确认交接)核对该次文档身份并登记。
+
 1. 进入 `analyzing_requirement`，安排执行 [requirement-analysis](../requirement-analysis/SKILL.md)。
 2. 需求稿就绪且尚未整稿确认时进入 `awaiting_requirement_review`；实际整稿确认后同步 `delivery.json` 并进入 `requirement_confirmed`。
 3. 进入 `designing`，安排执行 [technical-design](../technical-design/SKILL.md)。设计发现需求变化时，先安排需求分析修订并取得受影响确认，再恢复相关设计。

@@ -4,16 +4,12 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
-	"os"
 	"path/filepath"
-	"strings"
 
+	"example.com/agent_delivery_kit/coordctl/internal/delivery_control"
 	"golang.org/x/sys/unix"
 )
-
-const maxFileBytes = 4 << 20
 
 // Source selects a single requirement or the immediate children of a workspace.
 type Source struct {
@@ -39,7 +35,7 @@ func normalizeSource(source Source) (Source, error) {
 	if err != nil {
 		return Source{}, err
 	}
-	file, err := openDirectory(path)
+	file, err := delivery_control.OpenDashboardDirectory(path)
 	if err != nil {
 		return Source{}, err
 	}
@@ -54,7 +50,7 @@ func entryFor(dir string) entry {
 
 // discover scans a source shallowly and preserves candidates with broken records.
 func (s Source) discover() ([]entry, error) {
-	root, err := openDirectory(s.Path)
+	root, err := delivery_control.OpenDashboardDirectory(s.Path)
 	if err != nil {
 		return nil, err
 	}
@@ -98,90 +94,7 @@ func hasRecord(fd int) error {
 	return nil
 }
 
-// openDirectory opens a canonical directory without following any symlink component.
-func openDirectory(path string) (*os.File, error) {
-	fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, err
-	}
-	for _, part := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
-		if part == "" {
-			continue
-		}
-		next, err := unix.Openat(fd, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		_ = unix.Close(fd)
-		if err != nil {
-			return nil, err
-		}
-		fd = next
-	}
-	return os.NewFile(uintptr(fd), path), nil
-}
-
 // read limits every dashboard file read to an ordinary file below the requirement directory.
 func (e entry) read(path string) ([]byte, error) {
-	if strings.TrimSpace(path) == "" {
-		return nil, fs.ErrNotExist
-	}
-	for _, part := range strings.Split(path, string(filepath.Separator)) {
-		if part == ".." {
-			return nil, errors.New("记录路径超出需求目录")
-		}
-	}
-	if filepath.IsAbs(path) {
-		rel, err := filepath.Rel(e.Dir, path)
-		if err != nil || !filepath.IsLocal(rel) {
-			return nil, errors.New("记录路径超出需求目录")
-		}
-		path = rel
-	}
-	if !filepath.IsLocal(path) || filepath.Clean(path) == "." {
-		return nil, errors.New("记录路径不指向需求目录内的文件")
-	}
-	root, err := openDirectory(e.Dir)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	file, err := openRelativeFile(int(root.Fd()), filepath.Clean(path))
-	if err != nil {
-		return nil, err
-	}
-	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, maxFileBytes+1))
-	if len(data) > maxFileBytes {
-		return nil, errors.New("文件超出看板读取上限")
-	}
-	return data, err
-}
-
-func openRelativeFile(root int, path string) (*os.File, error) {
-	fd, parent := -1, root
-	parts := strings.Split(path, "/")
-	for i, part := range parts {
-		flags := unix.O_RDONLY | unix.O_NOFOLLOW | unix.O_CLOEXEC
-		if i < len(parts)-1 {
-			flags |= unix.O_DIRECTORY
-		} else {
-			flags |= unix.O_NONBLOCK
-		}
-		next, err := unix.Openat(parent, part, flags, 0)
-		if fd >= 0 {
-			_ = unix.Close(fd)
-		}
-		if err != nil {
-			return nil, err
-		}
-		fd, parent = next, next
-	}
-	var info unix.Stat_t
-	if err := unix.Fstat(fd, &info); err != nil {
-		_ = unix.Close(fd)
-		return nil, err
-	}
-	if info.Mode&unix.S_IFMT != unix.S_IFREG {
-		_ = unix.Close(fd)
-		return nil, errors.New("记录路径不指向普通文件")
-	}
-	return os.NewFile(uintptr(fd), path), nil
+	return delivery_control.ReadDashboardFile(e.Dir, path)
 }

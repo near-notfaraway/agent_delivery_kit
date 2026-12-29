@@ -1,21 +1,20 @@
 {{define "head"}}<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>交付看板</title><link rel="stylesheet" href="{{.Prefix}}dashboard.css"><script src="{{.Prefix}}dashboard.js" defer></script></head>
-<body><header class="bar"><div class="shell bar-content">
+<body><a class="skip-link" href="#main-content">跳到主要内容</a><header class="bar"><div class="shell bar-content">
 <a href="{{.Prefix}}" class="brand"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 5v14m0-11h5m-5 8h10m-5-8v4h9"/><circle cx="19" cy="12" r="2"/><circle cx="15" cy="16" r="2"/></svg>交付看板</a>
 <span class="local">本机看板</span>
-</div></header><main class="shell">{{end}}
+</div></header><main class="shell" id="main-content" tabindex="-1">{{end}}
 {{define "end"}}</main></body></html>{{end}}
+{{define "sort-indicator"}}<svg class="sort-indicator" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path class="sort-asc" d="m3.5 5.5 3.5-3 3.5 3"/><path class="sort-desc" d="m3.5 8.5 3.5 3 3.5-3"/></svg>{{end}}
+{{define "metric-icon"}}<svg class="metric-icon" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{{if eq . "all"}}<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8m-8 6h8"/>{{else}}<circle cx="12" cy="12" r="8"/>{{if eq . "active"}}<path d="M12 7.5V12l2.5 1.5"/>{{else if eq . "blocked"}}<path d="M12 8v4m0 4h.01"/>{{else}}<path d="m8.5 12 2.5 2.5 4.5-5"/>{{end}}{{end}}</svg>{{end}}
 {{define "overview"}}{{template "head" .}}
-<div class="overview-head"><div><h1>需求总览</h1><p class="muted">查看当前状态、待处理事项和阻塞范围。</p></div>
-<button class="primary" type="button" id="import-open" aria-haspopup="dialog">导入需求</button></div>
-<section class="metrics" aria-label="需求统计"><div><span>全部需求</span><strong>{{.Total}}</strong></div>
-<div><span class="waiting">待确认或评审</span><strong>{{.Waiting}}</strong></div>
-<div><span class="blocked">整体阻塞</span><strong>{{.Blocked}}</strong></div>
-<div><span class="done">已结项</span><strong>{{.Done}}</strong></div></section>
-{{range .Issues}}<p class="notice" role="status">{{.}}</p>{{end}}
+<div class="overview-head"><h1>需求总览</h1>
+<button class="primary" type="button" id="import-open" aria-haspopup="dialog"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>导入需求</button></div>
+<section class="metrics" aria-label="需求统计" id="metrics">{{range .Metrics}}<a href="{{.URL}}" data-metric="{{.ID}}" {{if .Active}}aria-current="true"{{end}}><span class="{{.Tone}}">{{.Label}}</span><strong>{{.Count}}</strong>{{template "metric-icon" .ID}}</a>{{end}}</section>
+<div id="diagnostics">{{if .Issues}}<details class="notice" open><summary>读取与筛选诊断（{{len .Issues}}）</summary><ul>{{range .Issues}}<li>{{.}}</li>{{end}}</ul></details>{{end}}</div>
 <dialog class="import" id="import-dialog" aria-labelledby="import-title" {{if .OpenImport}}data-feedback{{end}}>
-<header class="panel-head"><h1 id="import-title">导入需求</h1><form method="dialog"><button class="secondary">关闭</button></form></header>
+<header class="panel-head"><h1 id="import-title">导入需求</h1><form method="dialog"><button class="close-detail" aria-label="关闭"><span aria-hidden="true">&times;</span></button></form></header>
 <form class="import-form" method="post" action="{{.Prefix}}sources">
 <input type="hidden" name="token" value="{{.Token}}">
 <fieldset><legend>目录类型</legend><label><input type="radio" name="kind" value="workspace" checked autofocus> 工作区目录</label><label><input type="radio" name="kind" value="requirement"> 单个需求目录</label></fieldset>
@@ -23,60 +22,116 @@
 <p class="muted" id="source-help">工作区只读取下一层需求；单个需求目录应直接包含 delivery.json。导入来源在本次运行中保留。</p>
 <button type="submit" class="primary">加入看板</button>{{if .Feedback}}<output class="notice">{{.Feedback}}</output>{{end}}
 </form></dialog>
-<section class="surface" aria-label="查找需求">
-<form class="filters" method="get" action="{{.Prefix}}">
-<label>搜索需求 <input name="q" type="search" value="{{.Query}}" placeholder="需求名、状态或事项"></label>
-<label>状态筛选 <select name="stage">{{range .Stages}}<option value="{{.ID}}" {{if eq .ID $.Filter}}selected{{end}}>{{.Label}}</option>{{end}}</select></label>
-<button class="secondary" type="submit">筛选</button><p class="count">{{len .Rows}} 项需求</p>
-</form>
-<div class="table-scroll" role="region" aria-label="需求列表" tabindex="0"><table aria-label="需求列表"><thead><tr><th scope="col">需求</th><th scope="col">当前状态</th><th scope="col">待处理事项</th><th scope="col">最近更新</th></tr></thead>
-<tbody>{{range .Rows}}<tr><th scope="row"><a href="{{$.Prefix}}deliveries/{{.ID}}">{{.Name}} <span aria-hidden="true">›</span></a></th>
-<td>{{if .Stage}}<span class="status {{stageTone .Stage}}" title="{{.Stage}}">{{stageLabel .Stage}}</span>{{else}}<span class="status blocked">读取失败</span>{{end}}</td>
-<td>{{if .Attention}}{{.Attention}}{{end}}{{if .Issue}}<p class="muted">{{.Issue}}</p>{{else if not .Attention}}<span class="muted">—</span>{{end}}</td>
-<td><time>{{value .Updated}}</time></td></tr>{{else}}<tr><td class="muted" colspan="4">没有匹配的需求。可更换筛选项，或从右上角导入目录。</td></tr>{{end}}</tbody></table></div></section>
+<section class="delivery-index" aria-label="查找需求">
+<search><form class="filters" id="overview-filters" method="get" action="{{.Prefix}}">
+<label class="visually-hidden" for="delivery-search">搜索需求</label><div class="search-field"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg><input id="delivery-search" name="q" type="search" value="{{.Query.Text}}" placeholder="搜索需求名、状态或事项"></div>
+<input type="hidden" name="sort" value="{{.Query.Sort}}"><input type="hidden" name="dir" value="{{.Query.Direction}}">
+<button class="secondary" id="search-submit" type="submit">筛选</button><div class="index-meta"><p class="muted">排序：<strong id="sort-label">{{.SortLabel}}</strong></p><p id="overview-timezone" class="muted">时间均为北京时间</p></div>
+</form></search>
+<p id="filter-error" class="notice" role="status" hidden>当前条件尚未应用。请重新筛选。</p>
+<div class="surface table-scroll" id="results-scroll" role="region" aria-label="需求列表" tabindex="0"><table aria-label="需求列表" aria-describedby="overview-timezone"><colgroup><col class="name-col"><col class="status-col"><col class="attention-col"><col class="date-col"><col class="date-col"></colgroup><thead><tr><th scope="col">需求名称</th>
+<th scope="col"><details id="stage-filters" class="stage-filters"><summary aria-describedby="stage-selection">当前状态<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h10L8.25 7.5v3l-2.5 1v-4Z"/></svg><span id="stage-summary" aria-hidden="true">{{if .Query.Stages}}{{len .Query.Stages}}{{else}}不限{{end}}</span></summary>
+<div id="stage-panel" class="stage-panel"><div id="stage-search-control" hidden><input id="stage-option-search" type="search" aria-label="查找阶段" placeholder="查找阶段…"></div>
+<fieldset><legend class="visually-hidden">筛选当前状态</legend>{{range .Stages}}<label><input form="overview-filters" id="filter-{{.ID}}" name="stage" type="checkbox" value="{{.ID}}" {{if .Selected}}checked{{end}}><span class="status {{stageTone .ID}}">{{.Label}}</span></label>{{end}}
+<p id="stage-empty" role="status" hidden>没有匹配的阶段。</p></fieldset>
+<div class="stage-panel-foot"><span id="stage-selection">{{if .Query.Stages}}已选 {{len .Query.Stages}} 个阶段{{else}}不限阶段{{end}}</span><a href="{{.ClearURL}}" data-clear-stages>清除条件</a></div>
+<noscript><button class="secondary" form="overview-filters" type="submit">应用状态筛选</button></noscript></div></details></th>
+<th scope="col">待处理事项</th>
+<th scope="col" id="sort-created" {{if eq .Query.Sort "created"}}aria-sort="{{if eq .Query.Direction "asc"}}ascending{{else}}descending{{end}}"{{end}}><a href="{{.CreatedSort}}" data-sort="created">创建时间{{template "sort-indicator"}}</a></th>
+<th scope="col" id="sort-updated" {{if eq .Query.Sort "updated"}}aria-sort="{{if eq .Query.Direction "asc"}}ascending{{else}}descending{{end}}"{{end}}><a href="{{.UpdatedSort}}" data-sort="updated">最近更新{{template "sort-indicator"}}</a></th></tr></thead>
+<tbody id="result-rows">{{range .Rows}}<tr id="row-{{.ID}}" tabindex="-1"><th scope="row"><a href="{{.Link}}" data-delivery-link><span>{{.Name}}</span><span class="delivery-arrow" aria-hidden="true">›</span></a></th>
+<td><span class="status {{stageTone .Stage}}" title="{{.Stage}}">{{stageLabel .Stage}}</span></td>
+<td class="attention">{{if .Todos}}{{with index .Todos 0}}<a href="{{.URL}}" data-delivery-link>{{.Label}}</a>{{end}}{{if gt (len .Todos) 1}}<details class="todos"><summary>更多待办</summary>{{range slice .Todos 1}}<a href="{{.URL}}" data-delivery-link>{{.Label}}</a>{{end}}</details>{{end}}{{else}}<span class="muted">—</span>{{end}}</td>
+<td><time datetime="{{.Created}}" title="{{.Created}}">{{beijingMinute .Created}}</time></td><td><time datetime="{{.Updated}}" title="{{.Updated}}">{{beijingMinute .Updated}}</time></td></tr>{{else}}<tr><td class="muted no-results" colspan="5">没有匹配的需求。</td></tr>{{end}}</tbody></table></div>
+<div class="page-footer"><p class="count" id="result-count" role="status">{{.Total}} 项需求{{if .Total}} · 显示 {{.First}}–{{.Last}} 项{{end}}</p>
+<nav class="pagination" id="overview-pagination" aria-label="需求列表分页"{{if le .PageCount 1}} hidden{{end}}>
+{{if gt .PageCount 1}}
+{{if .PreviousURL}}<a class="page-arrow" href="{{.PreviousURL}}" data-page="previous" aria-label="上一页">{{template "page-chevron" "previous"}}</a>{{else}}<span class="page-arrow" aria-hidden="true">{{template "page-chevron" "previous"}}</span>{{end}}
+<span class="page-position" aria-current="page"><span aria-hidden="true"><strong>{{.Query.Page}}</strong><span class="page-slash">/</span>{{.PageCount}}</span><span class="visually-hidden">第 {{.Query.Page}} 页，共 {{.PageCount}} 页</span></span>
+{{if .NextURL}}<a class="page-arrow" href="{{.NextURL}}" data-page="next" aria-label="下一页">{{template "page-chevron" "next"}}</a>{{else}}<span class="page-arrow" aria-hidden="true">{{template "page-chevron" "next"}}</span>{{end}}
+{{end}}
+</nav></div></section>
 {{template "end" .}}{{end}}
 
+{{define "page-chevron"}}<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="{{if eq . "previous"}}m10 4-4 4 4 4{{else}}m6 4 4 4-4 4{{end}}"/></svg>{{end}}
+
 {{define "detail"}}{{template "head" .}}
-<a class="back" href="{{.Prefix}}">‹ 返回需求总览</a>
+<a class="back" href="{{.BackLink}}" data-overview-back>‹ 返回需求总览</a>
 <div class="detail-head"><h1>{{.Name}}</h1>{{with .Record.Stage}}<span class="status {{stageTone .}}" title="{{.}}">{{stageLabel .}}</span>{{end}}</div>
-{{if .Record.Stage}}<p class="muted">最近更新 {{value .Record.UpdatedAt}}</p>{{end}}
+{{if .Record.Stage}}<p class="muted">创建 <time datetime="{{.Record.CreatedAt}}" title="{{.Record.CreatedAt}}">{{beijingMinute .Record.CreatedAt}}</time> · 更新 <time datetime="{{.Record.UpdatedAt}}" title="{{.Record.UpdatedAt}}">{{beijingMinute .Record.UpdatedAt}}</time>（北京时间）</p>
+<nav class="materials" aria-label="当前资料">{{range .Materials}}<a class="secondary" id="material-{{.Key}}" href="{{.URL}}">{{.Label}}</a>{{end}}</nav>{{end}}
 {{if .Error}}<p class="notice" role="status">{{.Error}}</p>{{end}}
-{{if eq .Record.Stage "blocked"}}<p class="notice"><strong>整体阻塞：当前阶段暂停推进</strong>{{with .Record.ResumeStage}} · 解除后恢复到 {{stageLabel .}}（<code>{{.}}</code>）{{end}}</p>{{end}}
-{{range .Record.Blockers}}<p class="notice"><strong>{{if .TaskIDs}}任务阻塞{{else}}已登记阻塞{{end}}：</strong>{{value .Reason}}{{with .TaskIDs}} · 影响 {{range .}}<code>{{.}}</code> {{end}}{{end}}{{with .ResolvedTaskIDs}} · 已解除 {{range .}}<code>{{.}}</code> {{end}}{{end}}{{with .Unblock}} · 解除条件：{{.}}{{end}}</p>{{end}}
+{{if eq .Record.Stage "blocked"}}<p class="notice" id="delivery-blocked" tabindex="-1"><strong>整体阻塞：当前阶段暂停推进</strong>{{with .Record.ResumeStage}} · 解除后恢复到 {{stageLabel .}}（<code>{{.}}</code>）{{end}}</p>{{end}}
+{{range $i, $blocker := .Record.Blockers}}{{with $blocker}}<p class="notice" {{if not $i}}id="delivery-blocker" tabindex="-1"{{end}}><strong>{{if .TaskIDs}}任务阻塞{{else}}已登记阻塞{{end}}：</strong>{{value .Reason}}{{with .TaskIDs}} · 影响 {{range .}}<code>{{.}}</code> {{end}}{{end}}{{with .ResolvedTaskIDs}} · 已解除 {{range .}}<code>{{.}}</code> {{end}}{{end}}{{with .Unblock}} · 解除条件：{{.}}{{end}}</p>{{end}}{{end}}
 {{range .Record.PendingDocuments}}<p class="notice">待处理文档：{{if eq .Kind "requirement"}}需求{{else}}方案{{end}} · {{value .Version}}</p>{{end}}
-{{range .Record.PendingDecisions}}<p class="notice">决策待确认：{{.ID}}{{with .Problem}} · {{.}}{{end}}</p>{{end}}
-{{range .Record.Notices}}<p class="notice">{{.}}</p>{{end}}
+{{range .Decisions}}<p class="notice" id="{{.Anchor}}" tabindex="-1">决策待确认：{{.ID}}{{with .Problem}} · {{.}}{{end}}</p>{{end}}
+{{range $i, $notice := .Record.Notices}}<p class="notice" {{if not $i}}id="delivery-notice" tabindex="-1"{{end}}>{{$notice}}</p>{{end}}
 {{range .Record.GraphIssues}}<p class="notice">{{.Message}}</p>{{end}}
-{{if .Nodes}}<div class="detail-grid {{if .Selected.Key}}with-panel{{end}}"><div>
-<section class="surface" aria-labelledby="timeline"><header class="panel-head"><div><h2 id="timeline">状态流转</h2><p class="muted">共 {{.FlowCount}} 次流转，从上到下按发生顺序展示。</p></div></header>
-<div class="flow-footer" id="flow-footer">{{if .OlderLink}}<a class="secondary flow-more" href="{{.OlderLink}}">加载更早记录</a>{{end}}</div>
-<ol class="timeline" id="flow" data-limit="{{.FlowLimit}}">{{range .Nodes}}
-<li><span class="point" aria-hidden="true"></span><a id="event-{{.Key}}" class="stage{{if eq .Key $.Selected.Key}} selected{{end}}" href="{{.Link}}" title="{{.To}}" {{if .Current}}aria-current="step"{{end}}>
-<span class="stage-head"><strong>{{stageLabel .To}}</strong>{{if .Current}}<span class="status {{stageTone .To}}">当前</span>{{end}}<span class="arrow" aria-hidden="true">›</span></span>
-<span class="stage-note">{{if .At}}<time>{{.At}}</time>{{else if eq .Key "current"}}未登记对应流转事件{{else}}时间未登记{{end}}{{with .Reason}}<span class="stage-reason">{{.}}</span>{{end}}</span></a></li>{{end}}</ol>
-</section>
-</div>
-{{if .Selected.Key}}<aside class="surface inspector" id="preview" aria-labelledby="preview-title">
-<header class="panel-head"><strong>状态详情</strong><a class="secondary" href="{{.CloseLink}}">关闭详情</a></header>
-<div class="doc"><h2 id="preview-title" tabindex="-1">{{stageLabel .Selected.To}}</h2>
-<dl><dt>状态标识</dt><dd><code>{{.Selected.To}}</code></dd>{{with .Selected.From}}<dt>来自</dt><dd>{{stageLabel .}}</dd>{{end}}{{with .Selected.At}}<dt>进入时间</dt><dd>{{.}}</dd>{{end}}{{with .Selected.Reason}}<dt>原因</dt><dd>{{.}}</dd>{{end}}{{with evidence .Selected.Evidence}}<dt>依据</dt><dd>{{.}}</dd>{{end}}</dl>
-{{if .Preview.Title}}{{with .Preview}}<section class="material"><h3>{{.Title}}</h3>{{with .Badge}}<p class="status">{{.}}</p>{{end}}
-{{with .Version}}<p>正文版本：{{.}}</p>{{end}}{{with .HistoricalVersion}}<p class="muted">确认版本：{{.}}</p>{{end}}{{with .ConfirmedAt}}<p class="muted">确认时间：{{.}}</p>{{end}}
-{{with .RequirementVersion}}<p class="muted">方案基于需求版本：{{.}}</p>{{end}}
-{{with .Message}}<p class="notice">{{.}}</p>{{end}}{{with .OnlineURL}}<p><a href="{{.}}" rel="noreferrer">打开登记的线上文档</a></p>{{end}}<div class="markdown">{{.Body}}</div>
+{{if .Nodes}}<div class="detail-grid {{if or .Selected.Key .MaterialKey}}with-panel{{end}}">
+{{if or .Selected.Key .MaterialKey}}<aside class="surface inspector{{if eq .Kind "tasks"}} development-panel{{end}} tone-{{stageTone .Selected.To}}" id="preview" aria-labelledby="preview-title">
+<header class="panel-head"><h2 id="preview-title" tabindex="-1">{{if .Selected.Key}}{{stageLabel .Selected.To}}{{else}}{{materialTitle .Kind}}{{end}}</h2><a class="close-detail" href="{{.CloseLink}}" aria-label="关闭详情"><span aria-hidden="true">&times;</span></a></header>
+<div class="doc">
+{{if .Selected.Key}}
+{{if ne .Kind "tasks"}}<p class="muted stage-context"><time datetime="{{.Selected.At}}" title="{{.Selected.At}}">{{beijingMinute .Selected.At}}</time>（北京时间）{{with .Selected.From}} <span>· 来自 {{stageLabel .}}</span>{{end}}</p>
+<p class="stage-cause"><strong>原因：</strong>{{value .Selected.Reason}}</p>{{end}}
+{{if .Resuming}}<p class="notice">已解除整体阻塞，进入{{stageLabel .Selected.To}}。</p>{{end}}
+{{end}}
+{{if .Preview.Title}}{{with .Preview}}<section class="material">{{if $.Selected.Key}}<h3>{{if .Review}}评审材料{{else}}{{.Title}}{{end}}</h3>{{end}}
+{{if .Message}}<p class="{{if .MissingSubmission}}muted{{else}}notice{{end}}">{{.Message}}</p>{{end}}{{with .OnlineURL}}<p><a href="{{.}}" rel="noreferrer">打开登记的线上文档</a></p>{{end}}
+{{if or $.ReaderLink $.CurrentLink}}<div class="material-actions">{{if $.ReaderLink}}<a class="primary" id="reader-open" data-reader-open href="{{$.ReaderLink}}">{{$.ReaderLabel}}</a>{{end}}
+{{if $.CurrentLink}}<a class="secondary" id="reader-current" data-reader-open href="{{$.CurrentLink}}">{{$.CurrentLabel}}</a>{{end}}</div>{{end}}
 {{if and (eq $.Kind "sources") (not .Body)}}{{range $.Record.Sources}}<div class="item">{{with .Name}}<strong>{{.}}</strong>{{end}}{{with .Reference}}<p class="muted">{{.}}</p>{{end}}</div>{{end}}{{end}}</section>{{end}}
-{{if or (eq .Selected.To "awaiting_requirement_review") (eq .Selected.To "awaiting_design_review")}}<details class="material"><summary>历史版本（{{len .Versions}} 条登记）</summary>
-{{range .Versions}}<div class="item"><strong>{{.Version}}</strong>{{with .Status}} · {{.}}{{end}}{{with .At}}<p class="muted">{{.}}</p>{{end}}{{with .Change}}<p>{{.}}</p>{{end}}</div>{{else}}<p class="muted">未登记历史版本。正文中的修订说明可在当前稿查看。</p>{{end}}</details>{{end}}
-{{else if eq .Kind "blocked"}}<section class="material"><h3>阶段暂停</h3><p>{{if .Selected.Current}}当前阶段无法继续推进。{{else}}这次流转暂停了当时的阶段。{{end}}{{with .Resume}} 受影响阶段：{{stageLabel .}}。{{end}}</p>
+{{end}}{{if eq .Kind "blocked"}}<section class="material"><h3>阶段暂停</h3><p>{{if .Selected.Current}}当前阶段无法继续推进。{{else}}这次流转暂停了当时的阶段。{{end}}{{with .Resume}} 受影响阶段：{{stageLabel .}}。{{end}}</p>
+{{if .Released.Key}}<p><strong>解除：</strong>{{beijing .Released.At}}，进入{{stageLabel .Released.To}}。{{with .Released.Reason}} {{.}}{{end}}</p>{{else if .Selected.Current}}{{with .Resume}}<p>解除后恢复：{{stageLabel .}}。</p>{{end}}{{end}}
 {{if .Selected.Current}}{{range .Record.Blockers}}<div class="item"><strong>{{value .Reason}}</strong>{{if .TaskIDs}}<p class="muted">影响任务：{{range .TaskIDs}}<code>{{.}}</code> {{end}}</p>{{end}}{{with .Unblock}}<p>解除条件：{{.}}</p>{{end}}</div>{{else}}<p class="muted">未登记额外阻塞原因或解除条件。</p>{{end}}{{end}}</section>
 {{else if eq .Kind "repositories"}}<section class="material"><h3>仓库与基线</h3><p class="muted">当前登记，未绑定到该次流转。</p>
 {{range .Record.Repositories}}<div class="item"><strong>{{value .Name}}</strong><dl><dt>开发分支</dt><dd><code>{{value .Branch}}</code></dd><dt>来源引用</dt><dd><code>{{value .BaseRef}}</code></dd><dt>基线提交</dt><dd><code>{{value .BaseCommit}}</code></dd><dt>准备时间</dt><dd>{{value .PreparedAt}}</dd></dl></div>{{else}}<p>未登记仓库。</p>{{end}}</section>
 {{else if eq .Kind "control"}}<section class="material"><h3>执行准备与任务图</h3><p class="muted">当前登记，未绑定到该次流转。</p><dl><dt>执行说明</dt><dd>{{value .Record.Execution}}</dd><dt>任务图</dt><dd>{{value .Record.Graph}}</dd>{{if .Record.Job}}<dt>任务数</dt><dd>{{len .Record.Tasks}}</dd>{{end}}</dl></section>
-{{else if eq .Kind "tasks"}}<section class="material"><h3>任务进展</h3><p class="muted">当前登记，未绑定到该次流转。提交及任务就绪性请用 coordctl status 核验。</p><p>{{value .Record.Graph}}</p>
-{{range .Record.Tasks}}<div class="item"><strong>{{.ID}}</strong> <span class="status">{{.State}}</span>{{with .Owner}}<p>负责人：{{.}}</p>{{end}}{{range .BlockedBy}}<p class="muted">{{.Message}}</p>{{end}}</div>{{end}}</section>
+{{else if eq .Kind "tasks"}}<section class="material development" aria-labelledby="milestones-title"><h3 id="milestones-title">{{if .Selected.Key}}本次开发节点{{else}}全部开发资料{{end}}</h3>
+<p class="development-count">{{.DevelopmentCount}}</p>
+<p class="muted">{{if .Selected.Key}}只列关联到本节点的评审材料。{{else}}汇总各开发节点和仓库当前登记的评审材料。{{end}}历史引用不代表冻结稿或批准。</p>
+{{with .AllDevelopmentLink}}<p><a href="{{.}}" class="review-link" data-all-development>查看全部开发资料（{{$.AllDevelopmentCount}}）</a></p>{{end}}
+{{range .ReviewGroups}}<details class="repo-group" id="repo-{{.Name}}" open><summary><span>{{.Name}}</span> <small>{{len .Milestones}} 个里程碑</small></summary><ol class="milestones">
+{{range .Milestones}}<li><strong class="milestone-index">{{.Name}}</strong><div class="milestone-rounds">{{range .Rounds}}<div class="review-round">
+<p class="review-intro">{{if .Summary}}{{.Summary}}{{else}}未登记代码改动简介。{{end}}</p>
+{{if .Changes}}<ul class="review-changes">{{range .Changes}}<li>{{.}}</li>{{end}}</ul>{{end}}
+<p class="muted">{{.Source}}{{with .At}} <time datetime="{{.}}">{{beijing .}}</time>{{end}}</p>
+{{if .Link}}<a id="{{.Anchor}}" class="review-link" data-reader-open href="{{.Link}}">查看评审全文<span class="visually-hidden">：{{.Repo}} {{.Milestone}}{{with .At}}，{{beijing .}}{{end}}</span></a>{{else}}<p class="muted">{{.Problem}}</p>{{end}}
+</div>{{end}}</div></li>{{end}}</ol></details>{{else}}<p class="empty-state">此处暂无关联的里程碑评审。登记后会按仓库出现在这里。</p>{{end}}</section>
+<details class="material task-register"{{if not .ReviewGroups}} open{{end}}><summary>当前任务图{{if .Record.Tasks}}（{{len .Record.Tasks}} 项）{{end}}</summary><p class="muted">当前登记，未绑定到该次流转。提交及任务就绪性请用 coordctl status 核验。</p><p>{{value .Record.Graph}}</p>
+{{range .Record.Tasks}}<div class="item"><strong>{{.ID}}</strong> <span class="status {{taskTone .State}}">{{taskLabel .State}}</span>{{with .Owner}}<p>负责人：{{.}}</p>{{end}}{{range .BlockedBy}}<p class="muted">{{.Message}}</p>{{end}}</div>{{end}}</details>
 {{else if eq .Kind "validation"}}<section class="material"><h3>已登记的验收轮次</h3><p class="muted">轮次资料未绑定到该次流转。</p>
 {{range .Record.Rounds}}<div class="item"><strong>{{value .ID}}</strong>{{if and .ID (eq .ID $.FinalRound)}} <span class="status done">最终轮次</span>{{end}}<dl><dt>时间</dt><dd>{{value .At}}</dd><dt>范围</dt><dd>{{value (evidence .Scope)}}</dd><dt>结果</dt><dd>{{value .Result}}</dd></dl></div>{{else}}<p>未登记验收轮次。</p>{{end}}</section>
 {{else if eq .Kind "completion"}}<section class="material"><h3>结项资料</h3><p class="muted">当前登记，未绑定到该次流转。</p><dl><dt>结项时间</dt><dd>{{value .Record.Completion.At}}</dd><dt>完成依据</dt><dd>{{value .Record.Completion.Basis}}</dd>{{with .Record.Completion.Evidence}}<dt>证据</dt><dd>{{.}}</dd>{{end}}<dt>报告</dt><dd>{{if .Record.Completion.Report}}已登记{{else}}未登记{{end}}</dd></dl></section>{{end}}
-{{if .Material}}<details class="material"><summary>{{if eq .Kind "control"}}查看执行说明{{else if eq .Kind "validation"}}查看验收方案{{else}}查看交付报告{{end}}</summary><div class="markdown">{{.Material}}</div></details>{{end}}</div></aside>{{end}}
+{{if .Selected.Key}}<details class="material"><summary>流转依据</summary><dl>
+<dt>节点 ID</dt><dd><code>{{.Selected.Key}}</code></dd><dt>状态 ID</dt><dd>{{with .Selected.From}}<code>{{.}}</code> → {{end}}<code>{{.Selected.To}}</code></dd>
+{{if eq .Kind "tasks"}}<dt>时间</dt><dd>{{beijing .Selected.At}}{{with .Selected.From}} · 来自 {{stageLabel .}}{{end}}</dd><dt>原因</dt><dd>{{value .Selected.Reason}}</dd>{{end}}
+<dt>原始时间</dt><dd><code>{{value .Selected.At}}</code></dd><dt>依据</dt><dd>{{value (evidence .Selected.Evidence)}}</dd>
+</dl></details>{{end}}
+{{if or .Preview.Historical .Preview.Review .Versions}}<details class="material"><summary>版本记录（{{len .Versions}} 条登记）</summary>
+{{with .Preview.HistoricalVersion}}<p>确认版本：{{.}}</p>{{end}}{{with .Preview.ConfirmedAt}}<p class="muted">确认时间：{{beijing .}}</p>{{end}}
+{{range .Versions}}<div class="item"><strong>{{.Version}}</strong>{{with .Status}} · {{.}}{{end}}{{with .At}}<p class="muted">{{beijing .}}</p>{{end}}{{with .Change}}<p>{{.}}</p>{{end}}</div>{{else}}<p class="muted">未登记其他版本记录。</p>{{end}}</details>{{end}}
+</div></aside>{{end}}
+<section class="surface flow-surface" aria-labelledby="timeline"><header class="panel-head"><div><h2 id="timeline">状态流转</h2><p class="muted">共 {{.FlowCount}} 次流转，按发生顺序展示。</p></div></header>
+<div class="flow-footer" id="flow-footer">{{if .OlderLink}}<a class="secondary flow-more" href="{{.OlderLink}}">加载更早记录</a>{{end}}</div>
+<ol class="timeline" id="flow" data-limit="{{.FlowLimit}}">{{range .Nodes}}
+<li class="tone-{{stageTone .To}}"><span class="point" aria-hidden="true"></span><a id="event-{{.Key}}" class="stage{{if eq .Key $.Selected.Key}} selected{{end}}" href="{{.Link}}" title="{{.To}}" {{if .Current}}aria-current="step"{{end}}>
+<span class="stage-head"><strong>{{if eq .Key "s0"}}创建{{else}}{{stageLabel .To}}{{end}}</strong>{{if .Current}}<span class="status {{stageTone .To}}">当前</span>{{end}}<span class="arrow" aria-hidden="true">›</span></span>
+<span class="stage-note">{{if .At}}<time datetime="{{.At}}" title="{{.At}}">{{beijingMinute .At}}</time>{{else}}时间未登记{{end}}{{with .Reason}}<span class="stage-reason">{{.}}</span>{{end}}</span></a>
+{{if .Activities}}<details class="activity" id="activity-{{.Key}}"><summary>阶段活动 <span>（{{len .Activities}} 项）</span></summary>
+<ol class="activity-list">{{range .Activities}}<li><div class="activity-meta"><span>{{.Kind}}</span><time datetime="{{.At}}">{{beijing .At}}</time></div><p class="activity-title">{{.Summary}}</p>
+{{if .Facts}}<dl class="activity-facts">{{range .Facts}}<dt>{{.Label}}</dt><dd>{{if eq (len .Values) 1}}{{index .Values 0}}{{else}}<ul>{{range .Values}}<li>{{.}}</li>{{end}}</ul>{{end}}</dd>{{end}}</dl>{{else}}<p class="muted">未登记可展示的依据。</p>{{end}}</li>{{end}}</ol></details>{{end}}</li>{{end}}</ol>
+</section>
 </div>{{end}}
+{{template "end" .}}{{end}}
+
+{{define "reader"}}{{template "head" .}}
+<article class="reader">
+<nav aria-label="阅读导航"><a class="back" data-reader-back href="{{.ReaderBack}}">‹ 返回{{if .Selected.Key}}原节点{{else}}当前资料{{end}}</a></nav>
+<header><h1 tabindex="-1" id="reader-title">{{.Preview.Title}}</h1><p><span class="status">{{.Preview.Badge}}</span>
+{{with .Preview.Version}} · 正文版本 {{.}}{{end}}{{with .Preview.ConfirmedAt}} · 确认时间 {{.}}{{end}}{{with .Preview.RequirementVersion}} · 方案基于需求版本 {{.}}{{end}}</p>{{with .ReviewFile}}<p class="muted">评审稿来源：<code>{{.}}</code></p>{{end}}</header>
+{{with .Preview.Message}}<p class="notice">{{.}}</p>{{end}}
+{{with .Preview.Headings}}<nav class="reader-index" aria-label="正文目录"><strong>正文目录</strong><ol>{{range .}}<li><a href="#{{.ID}}">{{.Text}}</a></li>{{end}}</ol></nav>{{end}}
+<div class="markdown">{{.Preview.Body}}</div>
+</article>
 {{template "end" .}}{{end}}

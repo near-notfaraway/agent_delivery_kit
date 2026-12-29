@@ -184,6 +184,15 @@ func UpdateDeliveryCorrection(path, id, commit, pushEvidence, expectedSHA256 str
 
 // UpdateDelivery applies an object merge patch only to the expected record version.
 func UpdateDelivery(path string, patch []byte, expectedSHA256 string) error {
+	return UpdateDeliveryWithActivity(path, patch, expectedSHA256, nil)
+}
+
+// UpdateDeliveryWithActivity appends an optional fact in the same record transaction.
+func UpdateDeliveryWithActivity(path string, patch []byte, expectedSHA256 string, activity []byte) error {
+	return updateDelivery(path, patch, expectedSHA256, activity, writeAtomic)
+}
+
+func updateDelivery(path string, patch []byte, expectedSHA256 string, activity []byte, publish func(string, []byte) error) error {
 	if expectedSHA256 != "absent" {
 		digest, err := hex.DecodeString(expectedSHA256)
 		if err != nil || len(digest) != sha256.Size {
@@ -222,11 +231,19 @@ func UpdateDelivery(path string, patch []byte, expectedSHA256 string) error {
 			}
 		}
 		creating := expectedSHA256 == "absent"
+		modern := creating || string(old["dashboard_format"]) == "2"
+		if _, exists := changes["dashboard_format"]; exists {
+			return fmt.Errorf("dashboard_format is managed at creation")
+		}
+		if !modern && activity != nil {
+			return fmt.Errorf("stage activities require dashboard_format 2")
+		}
 		record := maps.Clone(old)
 		if creating {
 			record = map[string]json.RawMessage{
-				"schema_version": json.RawMessage(`1`),
-				"status":         json.RawMessage(`"init"`),
+				"schema_version":   json.RawMessage(`1`),
+				"dashboard_format": json.RawMessage(`2`),
+				"status":           json.RawMessage(`"init"`),
 				"documents": json.RawMessage(`{
 					"requirement":{"path":"requirement.md","review_status":"not_started"},
 					"design":{"path":"design.md","review_status":"not_started"}
@@ -249,17 +266,46 @@ func UpdateDelivery(path string, patch []byte, expectedSHA256 string) error {
 		if err := json.Unmarshal(proposed, &next); err != nil {
 			return fmt.Errorf("invalid delivery record: %w", err)
 		}
-		if err := applyDeliveryStage(path, previous, next, creating, changes, record, proposed); err != nil {
+		designCandidateChanged := false
+		if modern {
+			prior := object(object(object(old["documents"])["design"])["review_candidate"])
+			pending := object(object(object(record["documents"])["design"])["review_candidate"])
+			designCandidateChanged = jsonString(prior["content_sha256"]) != jsonString(pending["content_sha256"])
+		}
+		if err := applyDeliveryStage(path, previous, next, creating, designCandidateChanged, changes, record, proposed); err != nil {
 			return err
 		}
-		if err := writeStageHistory(previous, next, old, record, creating); err != nil {
+		now := time.Now().UTC()
+		if modern && !creating {
+			if updated, err := time.Parse(time.RFC3339Nano, jsonString(old["updated_at"])); err == nil && !now.After(updated) {
+				now = updated.Add(time.Nanosecond)
+			}
+		}
+		if err := writeStageHistory(previous, next, old, record, creating, modern, now); err != nil {
 			return err
+		}
+		var snapshots []pendingSnapshot
+		if modern {
+			var err error
+			snapshots, err = applyDashboardFacts(path, previous, next, old, record, changes, creating, now, activity)
+			if err != nil {
+				return err
+			}
+			if !creating && sameDeliveryFacts(old, record) {
+				return nil
+			}
+			setJSON(record, "updated_at", now)
 		}
 		data, err = json.MarshalIndent(record, "", "  ")
 		if err != nil {
 			return err
 		}
-		return writeAtomic(path, append(data, '\n'))
+		for _, snapshot := range snapshots {
+			if err := snapshot.publish(filepath.Dir(path)); err != nil {
+				return err
+			}
+		}
+		return publish(path, append(data, '\n'))
 	})
 }
 

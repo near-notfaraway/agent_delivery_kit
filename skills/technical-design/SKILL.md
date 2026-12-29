@@ -126,4 +126,4 @@ description: Produces technical designs from confirmed requirements and verified
 
 返回 `design.md` 的入口，简述需要用户处理的待决事项或缺口。仅请求方案文档时到此结束。
 
-完整交付时，另向协调者按[记录结构与一致性](references/feasibility_review.md#2-记录结构与一致性)的父节正文交接本轮清单及自查或独立复核记录。有等价复核时附[等价复核记录](references/feasibility_review.md#等价复核记录)；有已获批的延期时附[延期登记输出](references/feasibility_review.md#延期登记输出)。整稿确认后，从 `design.md` 提供批准依据及它所覆盖的已确认需求版本，供协调者登记并推进。
+完整交付时，另向协调者按[记录结构与一致性](references/feasibility_review.md#2-记录结构与一致性)的父节正文交接本轮清单及自查或独立复核记录。有等价复核时附[等价复核记录](references/feasibility_review.md#等价复核记录)；有已获批的延期时附[延期登记输出](references/feasibility_review.md#延期登记输出)。送审稿交接路径、方案版本及实际供用户阅读的 Markdown 字节的 SHA-256。整稿确认后，交回上述稿件身份、实际批准依据及它所覆盖的已确认需求版本，供协调者登记并推进。

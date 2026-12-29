@@ -1,7 +1,6 @@
 package delivery_control
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,9 +16,11 @@ import (
 // DashboardRecord combines review records and read-only task diagnostics from one snapshot.
 type DashboardRecord struct {
 	DeliveryStatus
+	CreatedAt      string
 	UpdatedAt      string                       // Recorded update time.
 	Documents      map[string]DashboardDocument // Current document entrances.
 	History        []DashboardEvent             // Ordered status transitions.
+	Activities     []DashboardActivity          // Facts associated with a stage entry.
 	Repositories   []DashboardRepository        // Registered changing repositories.
 	Rounds         []DashboardRound             // Registered validation rounds.
 	Completion     DashboardCompletion          // Closeout facts.
@@ -41,6 +42,7 @@ type DashboardDocument struct {
 	ConfirmedVersion   string          `json:"confirmed_version"`   // Latest registered confirmed version.
 	RequirementVersion string          `json:"requirement_version"` // Requirement used as design input.
 	Revisions          json.RawMessage `json:"revisions"`           // Historical revision records, where available.
+	ReviewCandidate    reviewCandidate `json:"review_candidate"`    // Currently submitted document bytes.
 }
 
 // DashboardSource is a recorded input rather than an opened auxiliary file.
@@ -59,22 +61,24 @@ type DashboardVersion struct {
 
 // DashboardEvent identifies an actual stage transition.
 type DashboardEvent struct {
-	Key        string          `json:"-"`           // Stable identity of the selected event.
-	From       string          `json:"from"`        // Prior stage.
-	To         string          `json:"to"`          // Entered stage.
-	At         string          `json:"at"`          // Transition time.
-	Reason     string          `json:"reason"`      // Recorded trigger.
-	Evidence   json.RawMessage `json:"evidence"`    // Evidence in its original JSON shape.
-	ApprovalID string          `json:"approval_id"` // Optional direct approval reference.
+	Key             string          `json:"id"`               // Stable identity of the selected event.
+	From            string          `json:"from"`             // Prior stage.
+	To              string          `json:"to"`               // Entered stage.
+	At              string          `json:"at"`               // Transition time.
+	Reason          string          `json:"reason"`           // Recorded trigger.
+	Evidence        json.RawMessage `json:"evidence"`         // Evidence in its original JSON shape.
+	ApprovalID      string          `json:"approval_id"`      // Optional direct approval reference.
+	ReviewCandidate reviewCandidate `json:"review_candidate"` // Submission bound at the review transition.
 }
 
 // DashboardRepository shows a repository and its registered baseline.
 type DashboardRepository struct {
-	Name       string // Repository name.
-	Branch     string // Delivery branch.
-	BaseRef    string // Baseline reference.
-	BaseCommit string // Pinned baseline commit.
-	PreparedAt string // Recorded preparation time.
+	Name       string   // Repository name.
+	Milestones []string // Milestone identifiers explicitly present in the repository record.
+	Branch     string   // Delivery branch.
+	BaseRef    string   // Baseline reference.
+	BaseCommit string   // Pinned baseline commit.
+	PreparedAt string   // Recorded preparation time.
 }
 
 // DashboardRound shows a registered validation round.
@@ -103,10 +107,11 @@ type dashboardApproval struct {
 
 // DashboardApproval identifies bytes that may be labeled as a historical confirmed draft.
 type DashboardApproval struct {
-	Snapshot string // Historical document path, if recorded.
-	Digest   string // Expected byte-level SHA-256.
-	Version  string // Confirmed document version.
-	At       string // Confirmation time.
+	Snapshot           string // Historical document path, if recorded.
+	Digest             string // Expected byte-level SHA-256.
+	Version            string // Confirmed document version.
+	At                 string // Confirmation time.
+	RequirementVersion string // Requirement version approved as part of a design.
 }
 
 // ReadDashboard reads a dashboard view using only the caller's directory-scoped reader.
@@ -126,7 +131,10 @@ func ReadDashboard(dir string, read func(string) ([]byte, error), detail bool) (
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return DashboardRecord{}, err
 	}
-	view := DashboardRecord{DeliveryStatus: record.statusOverview(), UpdatedAt: jsonString(fields["updated_at"])}
+	view := DashboardRecord{DeliveryStatus: record.statusOverview(), CreatedAt: jsonString(fields["created_at"]), UpdatedAt: jsonString(fields["updated_at"])}
+	if err := view.readDashboardFacts(fields); err != nil {
+		return DashboardRecord{}, err
+	}
 	graph, required := locateProject(filepath.Join(dir, "delivery.json"), "", record)
 	view.readDecisions(record, graph, read)
 	if detail {
@@ -165,7 +173,6 @@ func (v *DashboardRecord) readDetails(record deliveryRecord, fields map[string]j
 			v.Sources = append(v.Sources, DashboardSource{Name: name, Reference: ref})
 		}
 	}
-	v.readHistory(fields["history"])
 	for _, raw := range array(fields["approvals"]) {
 		var a dashboardApproval
 		if json.Unmarshal(raw, &a) == nil {
@@ -179,7 +186,9 @@ func (v *DashboardRecord) readDetails(record deliveryRecord, fields map[string]j
 		}
 		repoFields := object(repositories[i])
 		v.Repositories = append(v.Repositories, DashboardRepository{
-			Name: first(repo.Alias, repo.Repo), Branch: repo.Branch, BaseCommit: first(repo.BaseCommit, repo.BaselineCommit),
+			Name:       first(repo.Alias, jsonString(repoFields["id"]), repo.Repo),
+			Milestones: recordedMilestones(repoFields),
+			Branch:     repo.Branch, BaseCommit: first(repo.BaseCommit, repo.BaselineCommit),
 			BaseRef: first(jsonString(repoFields["base_ref"]), jsonString(repoFields["baseline_ref"])), PreparedAt: jsonString(repoFields["prepared_at"]),
 		})
 	}
@@ -195,6 +204,20 @@ func (v *DashboardRecord) readDetails(record deliveryRecord, fields map[string]j
 	v.Completion = DashboardCompletion{At: jsonString(fields["completed_at"]), Basis: jsonString(c["basis"]),
 		Evidence: jsonString(c["evidence"]), Round: jsonString(c["validation_round"]),
 		Report: jsonString(fields["report"]) != "", ReportPath: jsonString(fields["report"])}
+}
+
+func recordedMilestones(fields map[string]json.RawMessage) []string {
+	var ids []string
+	if current := jsonString(fields["current_milestone"]); current != "" {
+		ids = append(ids, current)
+	}
+	for key, raw := range fields {
+		prefix, suffix, ok := strings.Cut(key, "_")
+		if ok && strings.HasPrefix(prefix, "m") && (suffix == "review" || suffix == "status") && jsonString(raw) != "" {
+			ids = append(ids, strings.ToUpper(prefix))
+		}
+	}
+	return ids
 }
 
 // DocumentVersions returns the registered version changes and approval facts for one document.
@@ -222,16 +245,49 @@ func (v DashboardRecord) DocumentVersions(kind string) []DashboardVersion {
 	return slices.Compact(versions)
 }
 
-func (v *DashboardRecord) readHistory(history json.RawMessage) {
-	for i, raw := range array(history) {
-		var event DashboardEvent
-		if json.Unmarshal(raw, &event) != nil || event.To == "" {
-			continue
-		}
-		canonical, _ := json.Marshal(event)
-		event.Key = fmt.Sprintf("%d-%x", i, sha256.Sum256(canonical))
-		v.History = append(v.History, event)
+func (v *DashboardRecord) readDashboardFacts(fields map[string]json.RawMessage) error {
+	if string(fields["dashboard_format"]) != "2" {
+		return errors.New("不支持的看板记录格式（需要 dashboard_format 2）")
 	}
+	created, createErr := time.Parse(time.RFC3339Nano, v.CreatedAt)
+	updated, updateErr := time.Parse(time.RFC3339Nano, v.UpdatedAt)
+	if createErr != nil || updateErr != nil || updated.Before(created) {
+		return errors.New("创建时间或最近更新时间无效")
+	}
+	stages := delivery_stage.KnownStages()
+	if json.Unmarshal(fields["history"], &v.History) != nil || len(v.History) == 0 {
+		return errors.New("缺少阶段历史")
+	}
+	previousStage := ""
+	previousAt := created
+	entryTimes := make(map[string]time.Time, len(v.History))
+	for i, event := range v.History {
+		at, err := time.Parse(time.RFC3339Nano, event.At)
+		if event.Key != fmt.Sprintf("s%d", i) || event.From != previousStage || event.From == event.To ||
+			!slices.Contains(stages, event.To) || err != nil || at.Before(previousAt) || at.After(updated) ||
+			(i == 0 && (event.To != "init" || !at.Equal(created))) {
+			return fmt.Errorf("阶段历史第 %d 项不连续或无效", i+1)
+		}
+		previousStage, previousAt = event.To, at
+		entryTimes[event.Key] = at
+	}
+	if previousStage != v.Stage {
+		return errors.New("当前状态与最近阶段历史不一致")
+	}
+	if json.Unmarshal(fields["activities"], &v.Activities) != nil || v.Activities == nil {
+		return errors.New("活动记录无效")
+	}
+	ids := make(map[string]bool, len(v.Activities))
+	for _, a := range v.Activities {
+		start, ok := entryTimes[a.StageEntryID]
+		at, err := time.Parse(time.RFC3339Nano, a.At)
+		if !ok || err != nil || at.Before(start) || at.After(updated) || ids[a.ID] ||
+			a.ID == "" || a.Kind == "" || a.Summary == "" || !hasEvidence(a.Evidence) {
+			return fmt.Errorf("活动记录 %q 无效", a.ID)
+		}
+		ids[a.ID] = true
+	}
+	return nil
 }
 
 func (v *DashboardRecord) readGraph(record deliveryRecord, path string, required bool, read func(string) ([]byte, error)) {
@@ -261,7 +317,7 @@ func (v *DashboardRecord) readGraph(record deliveryRecord, path string, required
 		states[task.ID] = task.Status
 	}
 	for _, task := range project.Tasks {
-		item := taskStatus{ID: task.ID, State: task.Status, Owner: task.Owner, DependsOn: task.DependsOn}
+		item := taskStatus{ID: task.ID, State: task.Status, Owner: task.Owner, Worktree: task.Repo, DependsOn: task.DependsOn}
 		if task.Status == "pending" || task.Status == "claimed" {
 			item.BlockedBy = v.recordedTaskIssues(record, task, states)
 		}
@@ -294,13 +350,12 @@ func (v DashboardRecord) HistoricalApproval(kind, key string) (DashboardApproval
 		return DashboardApproval{}, false
 	}
 	event := v.History[i]
+	if event.ApprovalID == "" {
+		return DashboardApproval{}, false
+	}
 	end, err := time.Parse(time.RFC3339, event.At)
 	if err != nil {
 		return DashboardApproval{}, false
-	}
-	var start time.Time
-	if i > 0 {
-		start, _ = time.Parse(time.RFC3339, v.History[i-1].At)
 	}
 	var found []dashboardApproval
 	ids := 0
@@ -308,7 +363,7 @@ func (v DashboardRecord) HistoricalApproval(kind, key string) (DashboardApproval
 		if event.ApprovalID != "" && event.ApprovalID == a.ID {
 			ids++
 		}
-		if matchesHistoricalApproval(a, kind, event.ApprovalID, start, end) {
+		if matchesHistoricalApproval(a, kind, event.ApprovalID, end) {
 			found = append(found, a)
 		}
 	}
@@ -316,19 +371,15 @@ func (v DashboardRecord) HistoricalApproval(kind, key string) (DashboardApproval
 		return DashboardApproval{}, false
 	}
 	a := found[0]
-	return DashboardApproval{a.Snapshot, a.Digest, a.Version, a.At}, true
+	return DashboardApproval{a.Snapshot, a.Digest, a.Version, a.At, a.RequirementVersion}, true
 }
 
-func matchesHistoricalApproval(a dashboardApproval, kind, id string, start, end time.Time) bool {
+func matchesHistoricalApproval(a dashboardApproval, kind, id string, end time.Time) bool {
 	at, err := time.Parse(time.RFC3339, a.At)
 	if err != nil || at.After(end) || a.Version == "" {
 		return false
 	}
-	if id != "" {
-		if a.ID != id {
-			return false
-		}
-	} else if start.IsZero() || !start.Before(end) || at.Before(start) {
+	if a.ID != id {
 		return false
 	}
 	validity := a.approvalRecord

@@ -81,4 +81,4 @@ description: Produces or revises requirements with business rules and acceptance
 
 ### 返回结果
 
-返回 `requirement.md` 的入口。完整交付时，协调者从正文核对当前版本、状态和确认依据，按已有授权推进后续阶段；仅请求需求文档时到此结束。
+返回 `requirement.md` 的入口。完整交付时，送审稿交接路径、版本及实际供用户阅读的 Markdown 字节的 SHA-256；整稿确认时交回上述稿件身份与实际确认依据。协调者核对后按已有授权推进后续阶段；仅请求需求文档时到此结束。

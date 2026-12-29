@@ -15,12 +15,12 @@ import (
 )
 
 // applyDeliveryStage adapts the locked delivery update to lifecycle facts and evidence checks.
-func applyDeliveryStage(path string, previous, next deliveryRecord, creating bool, changes, fields map[string]json.RawMessage, proposed []byte) error {
+func applyDeliveryStage(path string, previous, next deliveryRecord, creating, designCandidateChanged bool, changes, fields map[string]json.RawMessage, proposed []byte) error {
 	doc, oldDoc := next.Documents["design"], previous.Documents["design"]
 	_, checksChanged := changes["design_checks"]
 	_, completionRecorded := changes["completion"]
 	_, resumeEdited := changes["resume_status"]
-	designChanged := checksChanged || doc != oldDoc
+	designChanged := checksChanged || designCandidateChanged || doc != oldDoc
 	archive := completionRecorded && !creating && previous.Status != "" && previous.Status != "completed" &&
 		next.Status == "completed" && next.ResumeStatus == "" && !designChanged && userConfirmedCloseout(path, proposed)
 	update := delivery_stage.Update{
@@ -301,7 +301,7 @@ func loadDeliveryGraph(path string) (*Project, error) {
 }
 
 // writeStageHistory preserves the prior prefix and generates the actual event within the locked update.
-func writeStageHistory(previous, next deliveryRecord, old, fields map[string]json.RawMessage, creating bool) error {
+func writeStageHistory(previous, next deliveryRecord, old, fields map[string]json.RawMessage, creating, modern bool, at time.Time) error {
 	if !creating && previous.Status == next.Status && bytes.Equal(old["history"], fields["history"]) {
 		return nil
 	}
@@ -338,7 +338,14 @@ func writeStageHistory(previous, next deliveryRecord, old, fields map[string]jso
 	if json.Unmarshal(entry["reason"], &reason) != nil || strings.TrimSpace(reason) == "" || !hasEvidence(entry["evidence"]) {
 		return fmt.Errorf("delivery_history: transition reason and evidence are required")
 	}
-	now, _ := json.Marshal(time.Now().UTC().Format(time.RFC3339))
+	format := time.RFC3339
+	if modern {
+		format = time.RFC3339Nano
+		setJSON(entry, "id", fmt.Sprintf("s%d", len(history)))
+		delete(entry, "approval_id")
+		delete(entry, "review_candidate")
+	}
+	now, _ := json.Marshal(at.Format(format))
 	entry["from"] = json.RawMessage("null")
 	if creating {
 		fields["created_at"] = now

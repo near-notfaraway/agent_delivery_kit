@@ -29,47 +29,70 @@ type documentPreview struct {
 	OnlineURL          string        // Optional verified-shape existing link.
 	RequirementVersion string        // Registered design input version.
 	Body               template.HTML // Goldmark output under the passive document policy.
+	Headings           []documentHeading
+	Historical         bool
+	Review             bool
+	MissingSubmission  bool
 }
+
+type documentHeading struct{ ID, Text string }
 
 // previewDocument binds any historical preview to both its approval and the bytes read.
 func previewDocument(e entry, v delivery_control.DashboardRecord, kind string, node timelineNode) documentPreview {
 	doc := v.Documents[kind]
-	out := documentPreview{Title: "需求文档", Badge: "文档不可用"}
+	out := documentPreview{Title: materialTitle(kind), Badge: "文档不可用"}
+	if node.To == kind+"_confirmed" {
+		out.Historical = true
+		approval, ok := v.HistoricalApproval(kind, node.Key)
+		if !ok {
+			out.Message = "无法核实当时版本：确认节点未绑定唯一有效的整稿批准。"
+			return out
+		}
+		out.HistoricalVersion, out.ConfirmedAt = approval.Version, approval.At
+		out.RequirementVersion = approval.RequirementVersion
+		if approval.Snapshot == "" || approval.Digest == "" {
+			out.Message = "无法核实当时版本：整稿批准没有登记快照及摘要。"
+			return out
+		}
+		data, err := readMarkdown(e, approval.Snapshot)
+		if err != nil {
+			out.Message = "无法读取当时版本：" + err.Error()
+			return out
+		}
+		if approval.Digest != fmt.Sprintf("%x", sha256.Sum256(data)) {
+			out.Message = "无法核实当时版本：快照摘要不符。"
+			return out
+		}
+		out.Body, out.Headings = renderDocument(data)
+		out.Badge, out.Version = "当时确认稿", approval.Version
+		return out
+	}
+	if node.To == "awaiting_"+kind+"_review" {
+		c := node.ReviewCandidate
+		out.Review, out.Badge = true, "送审稿不可用"
+		if c.Version == "" {
+			out.MissingSubmission = true
+			out.Message = "未登记该节点的送审快照。"
+			return out
+		}
+		badge := "当时送审稿"
+		if node.Current && c == doc.ReviewCandidate {
+			badge = "当前送审稿"
+		}
+		return previewSubmitted(e, out, c.Version, c.Path, c.Digest, badge)
+	}
 	if kind == "design" {
-		out.Title = "技术方案"
 		out.RequirementVersion = doc.RequirementVersion
 	}
 	if httpsURL(doc.OnlineURL) {
 		out.OnlineURL = doc.OnlineURL
 	}
-	approval, ok := v.HistoricalApproval(kind, node.Key)
-	if ok {
-		out.HistoricalVersion, out.ConfirmedAt = approval.Version, approval.At
-		path := approval.Snapshot
-		if path == "" {
-			path = doc.Path
-		}
-		if data, err := readMarkdown(e, path); err == nil && strings.EqualFold(approval.Digest, fmt.Sprintf("%x", sha256.Sum256(data))) {
-			out.Body = renderMarkdown(data)
-			out.Badge, out.Version = "当时确认稿", approval.Version
-			return out
-		}
-	}
-	if data, err := readMarkdown(e, doc.Path); err == nil {
-		out.Badge, out.Version, out.Body = "当前文档", doc.Version, renderMarkdown(data)
+	if doc.Path == "" || (doc.Version == "" && (doc.ReviewStatus == "" || doc.ReviewStatus == "not_started")) {
+		out.Badge, out.Message = "尚未形成", "尚未登记可阅读的工作稿。"
+	} else if data, err := readMarkdown(e, doc.Path); err == nil {
+		out.Body, out.Headings = renderDocument(data)
+		out.Badge, out.Version = "当前工作稿", doc.Version
 		switch node.To {
-		case kind + "_confirmed":
-			out.Message = "无法核实或读取当时版本，下方为当前正文。"
-			if (!ok || approval.Digest == "") && registeredConfirmation(v, kind, node) {
-				out.Badge = "当前已确认版本"
-				out.Message = "按交付记录显示当前已确认版本；未核验当时文件字节。"
-			}
-		case "awaiting_" + kind + "_review":
-			if node.Current && (doc.ReviewStatus == "" || strings.HasPrefix(doc.ReviewStatus, "awaiting_")) {
-				out.Badge = "当前待评审稿"
-			} else {
-				out.Message = "以下为当前登记稿，未绑定到当次评审。"
-			}
 		case "designing":
 			if node.Current && doc.ReviewStatus == "drafting" {
 				out.Badge = "当前方案草稿"
@@ -78,25 +101,39 @@ func previewDocument(e entry, v delivery_control.DashboardRecord, kind string, n
 			}
 		}
 	} else {
-		out.Message = "文档不可用：未登记，或文件不在可读取范围内。"
+		out.Message = "已登记但读取失败：" + err.Error()
 	}
 	return out
 }
 
-func registeredConfirmation(v delivery_control.DashboardRecord, kind string, node timelineNode) bool {
-	doc := v.Documents[kind]
-	if doc.ReviewStatus != "confirmed" || doc.Version == "" || doc.Version != doc.ConfirmedVersion {
-		return false
+func previewReviewCandidate(e entry, doc delivery_control.DashboardDocument, kind string) documentPreview {
+	out := documentPreview{Title: materialTitle(kind), Badge: "送审稿不可用", Review: true}
+	c := doc.ReviewCandidate
+	if c.Version != doc.Version ||
+		(doc.ReviewStatus != "awaiting_review" && doc.ReviewStatus != "awaiting_confirmation") {
+		out.Message = "没有登记与当前评审相符的送审稿。"
+		return out
 	}
-	if node.Current {
-		return true
+	return previewSubmitted(e, out, c.Version, c.Path, c.Digest, "当前送审稿")
+}
+
+func previewSubmitted(e entry, out documentPreview, version, path, digest, badge string) documentPreview {
+	if version == "" || digest == "" || path != "control/documents/"+digest+".md" {
+		out.Message = "未登记可核验的送审快照。"
+		return out
 	}
-	for i := len(v.History) - 1; i >= 0; i-- {
-		if v.History[i].To == node.To {
-			return v.History[i].Key == node.Key
-		}
+	data, err := readMarkdown(e, path)
+	if err != nil {
+		out.Message = "无法读取送审稿：" + err.Error()
+		return out
 	}
-	return false
+	if digest != fmt.Sprintf("%x", sha256.Sum256(data)) {
+		out.Message = "无法核实送审稿：快照摘要不符。"
+		return out
+	}
+	out.Body, out.Headings = renderDocument(data)
+	out.Badge, out.Version = badge, version
+	return out
 }
 
 func previewSources(e entry, v delivery_control.DashboardRecord) documentPreview {
@@ -106,7 +143,8 @@ func previewSources(e entry, v delivery_control.DashboardRecord) documentPreview
 	}
 	out := documentPreview{Title: "需求来源"}
 	if data, err := readMarkdown(e, path); err == nil {
-		out.Badge, out.Body = "当前来源索引", renderMarkdown(data)
+		out.Badge = "当前来源索引"
+		out.Body, out.Headings = renderDocument(data)
 		return out
 	}
 	if len(v.Sources) > 0 {
@@ -129,11 +167,18 @@ func previewSources(e entry, v delivery_control.DashboardRecord) documentPreview
 	return out
 }
 
-func renderMaterial(e entry, path string) template.HTML {
-	if body, err := readMarkdown(e, path); err == nil {
-		return renderMarkdown(body)
+func previewMaterial(e entry, title, path string) documentPreview {
+	out := documentPreview{Title: title, Badge: "当前资料"}
+	if path == "" {
+		out.Message = "尚未形成：没有登记材料路径。"
+	} else if httpsURL(path) {
+		out.OnlineURL = path
+	} else if data, err := readMarkdown(e, path); err != nil {
+		out.Message = "已登记但读取失败：" + err.Error()
+	} else {
+		out.Body, out.Headings = renderDocument(data)
 	}
-	return ""
+	return out
 }
 
 func readMarkdown(e entry, path string) ([]byte, error) {
@@ -191,9 +236,24 @@ var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM),
 	goldmark.WithParserOptions(parser.WithASTTransformers(util.Prioritized(passiveMarkdown{}, 10))))
 
 func renderMarkdown(data []byte) template.HTML {
+	body, _ := renderDocument(data)
+	return body
+}
+
+func renderDocument(data []byte) (template.HTML, []documentHeading) {
+	doc := markdown.Parser().Parse(text.NewReader(data))
+	var headings []documentHeading
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if title, ok := n.(*ast.Heading); ok && entering {
+			id := fmt.Sprintf("heading-%d", len(headings)+1)
+			title.SetAttributeString("id", []byte(id))
+			headings = append(headings, documentHeading{id, string(title.Text(data))})
+		}
+		return ast.WalkContinue, nil
+	})
 	var out bytes.Buffer
-	if err := markdown.Convert(data, &out); err != nil {
-		return ""
+	if err := markdown.Renderer().Render(&out, data, doc); err != nil {
+		return "", nil
 	}
-	return template.HTML(out.String())
+	return template.HTML(out.String()), headings
 }
