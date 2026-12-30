@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,45 @@ import (
 	"time"
 )
 
+func TestDispatchBoundaries(t *testing.T) {
+	for _, mode := range []string{"archived", "read_only_reference", "external"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+				t.Fatal(err, string(out))
+			}
+			graph := filepath.Join(dir, "job.json")
+			task := Task{ID: "api", Repo: dir, Status: "pending"}
+			before := writeJSONFixture(t, graph, Project{Version: 1, Name: "demo", Tasks: []Task{task}})
+			path := taskDelivery(t, graph)
+			var fields map[string]any
+			if err := readJSONFile(path, &fields); err != nil {
+				t.Fatal(err)
+			}
+			fields["repositories"] = []repositoryRecord{{Alias: "api", Worktree: dir, Role: mode}}
+			if mode == "archived" {
+				fields["control"] = map[string]string{"job": graph, "state": "archived"}
+			}
+			writeJSONFixture(t, path, fields)
+			store := NewStore(graph)
+			status, err := ReadDeliveryStatus(path, "")
+			if err != nil || len(status.Ready) != 0 {
+				t.Errorf("unexpected ready tasks: %v (%v)", status.Ready, err)
+			}
+			if _, err := store.AddTask(path, []byte(`{"id":"another","status":"pending","repo":`+strconv.Quote(dir)+`}`)); err == nil {
+				t.Error("added task")
+			}
+			if err := store.Claim("api", "writer", path); err == nil {
+				t.Error("claimed task")
+			}
+			after, err := os.ReadFile(graph)
+			if err != nil || string(after) != string(before) {
+				t.Error("changed task graph")
+			}
+		})
+	}
+}
+
 func TestClaimMarksPendingTaskClaimed(t *testing.T) {
 	dir := t.TempDir()
 	projectPath := filepath.Join(dir, "project.json")
@@ -20,9 +60,10 @@ func TestClaimMarksPendingTaskClaimed(t *testing.T) {
   "version": 1,
   "name": "demo",
   "tasks": [
-    {"id": "T1", "repo": "api", "status": "pending", "depends_on": []}
+    {"id": "T1", "repo": "api", "status": "pending", "depends_on": [],"contract_ref":"api.md"},
+    {"id":"done","repo":"api","status":"completed","result":{"commit":"historic","review_ref":"approved.md"}}
   ]
-}`
+, "source_sequence":9007199254740993}`
 	if err := os.WriteFile(projectPath, []byte(initial), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -30,6 +71,10 @@ func TestClaimMarksPendingTaskClaimed(t *testing.T) {
 	store := NewStore(projectPath)
 	if err := store.Claim("T1", "api-agent", taskDelivery(t, projectPath)); err != nil {
 		t.Fatalf("Claim() error = %v", err)
+	}
+	raw, err := os.ReadFile(projectPath)
+	if err != nil || !strings.Contains(string(raw), "9007199254740993") || !strings.Contains(string(raw), "api.md") || !strings.Contains(string(raw), "approved.md") {
+		t.Fatal("claim discarded task contract or historic evidence")
 	}
 
 	project, err := store.Load()
@@ -204,6 +249,14 @@ func TestCompleteStoresEvidenceAndMarksTaskCompleted(t *testing.T) {
 	tree := git("", "-C", repo, "hash-object", "-w", "-t", "tree", "--stdin")
 	commit := git("tree "+tree+"\nauthor Fixture <fixture@example.test> 1700000000 +0000\ncommitter Fixture <fixture@example.test> 1700000000 +0000\n\nfixture\n",
 		"-C", repo, "hash-object", "-w", "-t", "commit", "--stdin")
+	child := func(parent, message string) string {
+		return git("", "-C", repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit-tree", tree, "-p", parent, "-m", message)
+	}
+	base := child(commit, "baseline")
+	result := child(base, "delivery result")
+	git("", "-C", repo, "update-ref", "refs/heads/delivery", child(result, "next change"))
+	other := child(base, "other branch")
+	git("", "-C", repo, "update-ref", "refs/heads/other", other)
 	projectPath := filepath.Join(dir, "project.json")
 	initial := `{
   "version": 1,
@@ -222,15 +275,30 @@ func TestCompleteStoresEvidenceAndMarksTaskCompleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	project.Tasks[0].Repo = repo
-	if err := store.save(project); err != nil {
-		t.Fatal(err)
-	}
+	writeJSONFixture(t, projectPath, project)
 	evidence := Completion{
-		Commit:     commit,
+		Commit:     result,
 		Validation: []string{"go test ./..."},
 		Handoff:    "API contract v2 is ready",
 	}
-	if err := store.Complete("T1", "api-agent", evidence, taskDelivery(t, projectPath)); err != nil {
+	delivery := taskDelivery(t, projectPath)
+	var record map[string]any
+	if err := readJSONFile(delivery, &record); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Complete("T1", "api-agent", evidence, delivery); err == nil {
+		t.Fatal("accepted first completion without a registered baseline and branch")
+	}
+	record["repositories"] = []repositoryRecord{{Alias: "api", Worktree: repo, Branch: "delivery", BaseCommit: base}}
+	writeJSONFixture(t, delivery, record)
+	for _, wrong := range []string{commit, other} {
+		bad := evidence
+		bad.Commit = wrong
+		if err := store.Complete("T1", "api-agent", bad, delivery); err == nil {
+			t.Fatal("accepted out-of-range commit", wrong)
+		}
+	}
+	if err := store.Complete("T1", "api-agent", evidence, delivery); err != nil {
 		t.Fatalf("Complete() error = %v", err)
 	}
 
@@ -242,8 +310,8 @@ func TestCompleteStoresEvidenceAndMarksTaskCompleted(t *testing.T) {
 	if task.Status != "completed" {
 		t.Fatalf("task status = %q, want completed", task.Status)
 	}
-	if task.Result == nil || task.Result.Commit != commit {
-		t.Fatalf("task result = %#v, want commit %s", task.Result, commit)
+	if task.Result == nil || task.Result.Commit != result {
+		t.Fatalf("task result = %#v, want commit %s", task.Result, result)
 	}
 }
 

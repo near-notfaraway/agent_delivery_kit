@@ -144,16 +144,39 @@ func (s *Store) Context(taskID string) (TaskContext, error) {
 	return context, nil
 }
 
+// Check inputs under the record lock, including repairs started after claim.
+func (r deliveryRecord) checkTaskInputs(task Task, tasks []Task) error {
+	if len(task.DependsOn) == 0 {
+		return nil
+	}
+	index := make(map[string]Task, len(tasks))
+	for _, t := range tasks {
+		index[t.ID] = t
+	}
+	for _, id := range task.DependsOn {
+		dep, ok := index[id]
+		if !ok {
+			return fmt.Errorf("task %q depends on unknown task %q", task.ID, id)
+		}
+		switch dep.Status {
+		case "skipped":
+		case "completed":
+			if rev := readRevision(dep, tasks, r); rev.ConsumeCommit == "" {
+				return fmt.Errorf("task %q: dependency_revision_unavailable: %s: %s", task.ID, id, rev.Detail)
+			}
+		default:
+			return fmt.Errorf("task %q dependency %q has status %q", task.ID, id, dep.Status)
+		}
+	}
+	return nil
+}
+
 // Claim checks current delivery conditions before reserving the task and worktree.
 func (s *Store) Claim(taskID, owner, deliveryPath string) error {
 	return s.withTaskRecords(deliveryPath, func(s *Store, record deliveryRecord) error {
 		project, err := s.Load()
 		if err != nil {
 			return err
-		}
-		tasksByID := make(map[string]Task, len(project.Tasks))
-		for _, task := range project.Tasks {
-			tasksByID[task.ID] = task
 		}
 		for i := range project.Tasks {
 			if project.Tasks[i].ID != taskID {
@@ -162,28 +185,15 @@ func (s *Store) Claim(taskID, owner, deliveryPath string) error {
 			if project.Tasks[i].Status != "pending" {
 				return fmt.Errorf("task %q has status %q and cannot be claimed", taskID, project.Tasks[i].Status)
 			}
-			for _, dependencyID := range project.Tasks[i].DependsOn {
-				dependency, ok := tasksByID[dependencyID]
-				if !ok {
-					return fmt.Errorf("task %q depends on unknown task %q", taskID, dependencyID)
-				}
-				if dependency.Status != "completed" && dependency.Status != "skipped" {
-					return fmt.Errorf("task %q dependency %q has status %q", taskID, dependencyID, dependency.Status)
-				}
-			}
 			task := &project.Tasks[i]
+			if err := record.taskScopeError(*task); err != nil {
+				return err
+			}
 			if err := s.checkTaskDecisions(*task, project, record); err != nil {
 				return err
 			}
-			for _, dependencyID := range task.DependsOn {
-				dependency := tasksByID[dependencyID]
-				if dependency.Status == "skipped" {
-					continue
-				}
-				revision := readRevision(dependency, project.Tasks, record)
-				if revision.ConsumeCommit == "" {
-					return fmt.Errorf("task %q: dependency_revision_unavailable: %s: %s", taskID, dependencyID, revision.Detail)
-				}
+			if err := record.checkTaskInputs(*task, project.Tasks); err != nil {
+				return err
 			}
 			occupant, err := s.worktreeOccupant(*task, project.Tasks)
 			if err != nil {
@@ -192,9 +202,7 @@ func (s *Store) Claim(taskID, owner, deliveryPath string) error {
 			if occupant != "" {
 				return fmt.Errorf("task %q worktree %q is already claimed by task %q", taskID, task.Repo, occupant)
 			}
-			task.Status = "claimed"
-			task.Owner = owner
-			return s.save(project)
+			return s.patchTask(i, map[string]any{"status": "claimed", "owner": owner})
 		}
 		return fmt.Errorf("task %q not found", taskID)
 	})
@@ -237,12 +245,13 @@ func (s *Store) Complete(taskID, owner string, completion Completion, deliveryPa
 			if err := s.checkTaskDecisions(*task, project, record); err != nil {
 				return err
 			}
-			if !localCommit(task.Repo, completion.Commit) {
-				return fmt.Errorf("task %q: unverified_completion_commit: verify the full commit in worktree %q", taskID, task.Repo)
+			if err := record.checkTaskInputs(*task, project.Tasks); err != nil {
+				return err
 			}
-			task.Status = "completed"
-			task.Result = &completion
-			return s.save(project)
+			if err := record.checkCompletionCommit(*task, completion.Commit); err != nil {
+				return err
+			}
+			return s.patchTask(i, map[string]any{"status": "completed", "result": completion})
 		}
 		return fmt.Errorf("task %q not found", taskID)
 	})
@@ -268,9 +277,7 @@ func (s *Store) Skip(taskID, reason, deliveryPath string) error {
 			if err := s.checkTaskDecisions(project.Tasks[i], project, record); err != nil {
 				return err
 			}
-			project.Tasks[i].Status = "skipped"
-			project.Tasks[i].Resolution = reason
-			return s.save(project)
+			return s.patchTask(i, map[string]any{"status": "skipped", "resolution": reason})
 		}
 		return fmt.Errorf("task %q not found", taskID)
 	})
@@ -319,12 +326,12 @@ func (s *Store) worktreePath(path string) string {
 	return filepath.Dir(s.path) + string(os.PathSeparator) + path
 }
 
-func (s *Store) save(project *Project) error {
-	data, err := json.MarshalIndent(project, "", "  ")
+func (s *Store) patchTask(index int, fields map[string]any) error {
+	data, err := json.Marshal(fields)
 	if err != nil {
 		return err
 	}
-	return writeAtomic(s.path, append(data, '\n'))
+	return s.writeTask(index, data)
 }
 
 // AddDecision appends a decision once, preserving previous records byte for byte.

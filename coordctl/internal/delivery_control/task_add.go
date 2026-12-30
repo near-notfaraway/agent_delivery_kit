@@ -3,9 +3,8 @@ package delivery_control
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strings"
-
-	"example.com/agent_delivery_kit/coordctl/internal/delivery_stage"
 )
 
 // AddTask appends a pending task under the same locks as claim and complete.
@@ -18,8 +17,8 @@ func (s *Store) AddTask(deliveryPath string, data []byte) (string, error) {
 		return "", fmt.Errorf("new task must be pending without owner, result, or resolution")
 	}
 	err := s.withTaskRecords(deliveryPath, func(store *Store, record deliveryRecord) error {
-		if !delivery_stage.AllowsTaskWrites(record.Status) {
-			return fmt.Errorf("delivery_stage: delivery is in stage %s", record.Status)
+		if err := record.taskWriteStageError(); err != nil {
+			return err
 		}
 		project, err := store.Load()
 		if err != nil {
@@ -32,7 +31,7 @@ func (s *Store) AddTask(deliveryPath string, data []byte) (string, error) {
 		if err := record.checkRegisteredWorktree(task); err != nil {
 			return err
 		}
-		return store.appendTask(task)
+		return store.writeTask(-1, data)
 	})
 	if err != nil {
 		return "", err
@@ -41,6 +40,9 @@ func (s *Store) AddTask(deliveryPath string, data []byte) (string, error) {
 }
 
 func (r deliveryRecord) checkRegisteredWorktree(task Task) error {
+	if err := r.taskScopeError(task); err != nil {
+		return err
+	}
 	matches := 0
 	for _, repo := range r.Repositories {
 		if sameWorktree(task.Repo, repo.Worktree) {
@@ -58,7 +60,7 @@ func (r deliveryRecord) checkRegisteredWorktree(task Task) error {
 }
 
 // Keep existing graph and task fields, including fields unknown to this CLI.
-func (s *Store) appendTask(task Task) error {
+func (s *Store) writeTask(index int, patch json.RawMessage) error {
 	var graph map[string]json.RawMessage
 	if err := readJSONFile(s.path, &graph); err != nil {
 		return err
@@ -67,14 +69,28 @@ func (s *Store) appendTask(task Task) error {
 	if err := json.Unmarshal(graph["tasks"], &tasks); err != nil {
 		return err
 	}
-	newTask, err := json.Marshal(task)
+	if index < 0 {
+		tasks = append(tasks, patch)
+	} else {
+		var fields, changes map[string]json.RawMessage
+		if err := json.Unmarshal(tasks[index], &fields); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(patch, &changes); err != nil {
+			return err
+		}
+		maps.Copy(fields, changes)
+		updated, err := json.Marshal(fields)
+		if err != nil {
+			return err
+		}
+		tasks[index] = updated
+	}
+	encodedTasks, err := json.Marshal(tasks)
 	if err != nil {
 		return err
 	}
-	graph["tasks"], err = json.Marshal(append(tasks, newTask))
-	if err != nil {
-		return err
-	}
+	graph["tasks"] = encodedTasks
 	encoded, err := json.MarshalIndent(graph, "", "  ")
 	if err != nil {
 		return err

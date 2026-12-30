@@ -20,6 +20,7 @@ const (
 	FinalValidationRound
 	CloseoutRecords
 	ActiveCorrection
+	PreserveFinalAcceptance
 )
 
 // Update contains lifecycle facts from a version-checked record and its patch.
@@ -33,6 +34,7 @@ type Update struct {
 	DesignReviewProtected  bool   // Whether the proposed document review status requires protection.
 	NewDesignConfirmation  bool   // Whether the patch newly binds confirmation to the current design version.
 	ControlChanged         bool   // Whether the control location fields changed.
+	GraphActivated         bool   // Task writes have already been enabled for this delivery.
 }
 
 // ResumeEffect describes the only stage-specific record mutation.
@@ -49,6 +51,7 @@ type state struct {
 	edges           map[string]transition // Rules specific to each destination.
 	rollbacks       []string              // Document revisions, also usable when unblocking.
 	enter, exit     []Check               // Checks for transitions into or out of the state.
+	maintain        []Check               // Checks for updates that stay in the state.
 	onControlChange []Check               // Checks when the control location changes without a transition.
 	suspendable     bool                  // Can enter blocked or be its resume destination.
 	designProtected bool                  // Requires complete design evidence.
@@ -88,6 +91,11 @@ func (m definitions) apply(u Update, check func(Check) error) (ResumeEffect, err
 	if u.Archive {
 		return edge.resume, nil
 	}
+	if u.ControlChanged && u.GraphActivated {
+		if err := check(SameTaskGraph); err != nil {
+			return KeepResume, err
+		}
+	}
 	if err := runChecks(edge.checks, check); err != nil {
 		return KeepResume, err
 	}
@@ -103,6 +111,10 @@ func (m definitions) apply(u Update, check func(Check) error) (ResumeEffect, err
 	}
 	if changing {
 		if err := runChecks(dest.enter, check); err != nil {
+			return KeepResume, err
+		}
+	} else if !u.Creating {
+		if err := runChecks(dest.maintain, check); err != nil {
 			return KeepResume, err
 		}
 	}

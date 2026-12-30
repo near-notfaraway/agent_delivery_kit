@@ -25,7 +25,7 @@ var lifecycle = definitions{
 	"control_ready":               {edges: map[string]transition{"developing": {}}, suspendable: true, designProtected: true, rollbacks: documentRollbacks, taskWrites: true, expectsGraph: true, enter: []Check{ControlGraph}, onControlChange: []Check{ControlGraph}},
 	"developing":                  {edges: map[string]transition{"verifying": {}}, suspendable: true, designProtected: true, rollbacks: documentRollbacks, taskWrites: true, expectsGraph: true, enter: []Check{SameTaskGraph}},
 	"verifying":                   {edges: map[string]transition{"completed": {}, "developing": {}}, suspendable: true, designProtected: true, rollbacks: documentRollbacks, expectsGraph: true, enter: []Check{SameTaskGraph, TerminalTaskGraph}, onControlChange: []Check{SameTaskGraph}},
-	"completed":                   {edges: map[string]transition{"developing": {checks: []Check{ActiveCorrection}}, "verifying": {checks: []Check{ActiveCorrection}}}, designProtected: true, expectsGraph: true, enter: []Check{FinalValidationRound, SameTaskGraph, TerminalTaskGraph, CloseoutRecords}},
+	"completed":                   {edges: map[string]transition{"developing": {checks: []Check{ActiveCorrection}}, "verifying": {checks: []Check{ActiveCorrection}}}, designProtected: true, expectsGraph: true, enter: []Check{FinalValidationRound, SameTaskGraph, TerminalTaskGraph, CloseoutRecords}, maintain: []Check{PreserveFinalAcceptance}},
 	"blocked":                     {},
 }
 

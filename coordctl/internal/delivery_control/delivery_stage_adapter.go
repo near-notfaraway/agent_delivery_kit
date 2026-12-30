@@ -15,7 +15,7 @@ import (
 )
 
 // applyDeliveryStage adapts the locked delivery update to lifecycle facts and evidence checks.
-func applyDeliveryStage(path string, previous, next deliveryRecord, creating, designCandidateChanged bool, changes, fields map[string]json.RawMessage, proposed []byte) error {
+func applyDeliveryStage(path string, previous, next deliveryRecord, creating, designCandidateChanged bool, changes, old, fields map[string]json.RawMessage, proposed []byte) error {
 	doc, oldDoc := next.Documents["design"], previous.Documents["design"]
 	_, checksChanged := changes["design_checks"]
 	_, completionRecorded := changes["completion"]
@@ -32,8 +32,15 @@ func applyDeliveryStage(path string, previous, next deliveryRecord, creating, de
 			(doc.ConfirmedVersion != oldDoc.ConfirmedVersion || doc.Version != oldDoc.Version),
 		ControlChanged: previous.Control.Job != next.Control.Job,
 	}
+	if update.ControlChanged {
+		// A document rollback can temporarily leave the execution stages without retiring the job.
+		update.GraphActivated = delivery_stage.ExpectsTaskGraph(previous.Status, previous.ResumeStatus) ||
+			slices.ContainsFunc(array(old["history"]), func(event json.RawMessage) bool {
+				return delivery_stage.AllowsTaskWrites(jsonString(object(event)["to"]))
+			})
+	}
 	effect, err := delivery_stage.Apply(update, func(check delivery_stage.Check) error {
-		return checkStageEvidence(check, path, previous, next, fields)
+		return checkStageEvidence(check, path, previous, next, old, fields)
 	})
 	if err != nil {
 		return err
@@ -48,7 +55,7 @@ func applyDeliveryStage(path string, previous, next deliveryRecord, creating, de
 }
 
 // checkStageEvidence handles the machine's read-only requests for delivery facts.
-func checkStageEvidence(check delivery_stage.Check, path string, previous, next deliveryRecord, fields map[string]json.RawMessage) error {
+func checkStageEvidence(check delivery_stage.Check, path string, previous, next deliveryRecord, old, fields map[string]json.RawMessage) error {
 	switch check {
 	case delivery_stage.DesignReadiness:
 		_, issues := next.designReadiness(path)
@@ -71,6 +78,22 @@ func checkStageEvidence(check delivery_stage.Check, path string, previous, next 
 	case delivery_stage.TerminalTaskGraph:
 		return next.checkTerminalTaskGraph(path)
 	case delivery_stage.FinalValidationRound:
+		return next.checkFinalValidationRound(fields)
+	case delivery_stage.PreserveFinalAcceptance:
+		// Historical closeouts may have no bound final round. Do not invent one during archive maintenance.
+		if previous.checkFinalValidationRound(old) != nil {
+			return nil
+		}
+		before, after := object(old["completion"]), object(fields["completion"])
+		for _, key := range []string{"validation_round", "approval_id"} {
+			if jsonString(before[key]) != jsonString(after[key]) {
+				return fmt.Errorf("completed: reopen the delivery before replacing the final %s", key)
+			}
+		}
+		// Keep the original accepted commit set even if the patch also replaces all supporting records.
+		if err := next.checkFinalValidationRound(old); err != nil {
+			return fmt.Errorf("completed: reopen the delivery before changing its final acceptance: %w", err)
+		}
 		return next.checkFinalValidationRound(fields)
 	case delivery_stage.CloseoutRecords:
 		return next.checkCloseoutRecords(path, fields)
@@ -265,6 +288,10 @@ func (next deliveryRecord) checkTerminalTaskGraph(path string) error {
 		next.Repositories = slices.DeleteFunc(slices.Clone(next.Repositories), func(repo repositoryRecord) bool {
 			return !repo.carriesDeliveryChanges()
 		})
+		// A repository can be in the acceptance set even when all of its tasks were skipped.
+		if err := next.checkChangedPointers(deliveryRecord{}); err != nil {
+			return err
+		}
 	}
 	for _, task := range project.Tasks {
 		if task.Status == "completed" {

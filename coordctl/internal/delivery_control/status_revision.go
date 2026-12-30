@@ -29,6 +29,48 @@ func (r repositoryRecord) carriesDeliveryChanges() bool {
 	return r.Role != "read_only_reference" && r.Role != "external"
 }
 
+func (r deliveryRecord) checkCompletionCommit(task Task, commit string) error {
+	var repo *repositoryRecord
+	for i := range r.Repositories {
+		candidate := &r.Repositories[i]
+		if !sameWorktree(task.Repo, candidate.Worktree) {
+			continue
+		}
+		if repo != nil {
+			return fmt.Errorf("task %q: unverified_completion_commit: ambiguous registered worktree", task.ID)
+		}
+		repo = candidate
+	}
+	if repo == nil || !repo.carriesDeliveryChanges() || repo.Branch == "" || !fullObjectID(repo.BaseCommit) {
+		return fmt.Errorf("task %q: unverified_completion_commit: register the writable worktree, branch and full base_commit", task.ID)
+	}
+	if !repo.onDeliveryBranch(commit) || !containsCommit(task.Repo, repo.BaseCommit, commit) {
+		return fmt.Errorf("task %q: unverified_completion_commit: commit must include baseline %q and be reachable from branch %q", task.ID, repo.BaseCommit, repo.Branch)
+	}
+	return nil
+}
+
+func (r repositoryRecord) onDeliveryBranch(commit string) bool {
+	if !r.carriesDeliveryChanges() || r.Branch == "" || !localCommit(r.Worktree, commit) {
+		return false
+	}
+	tip, ok := localGit(r.Worktree, "show-ref", "--verify", "--hash", "refs/heads/"+r.Branch)
+	return ok && containsCommit(r.Worktree, commit, strings.TrimSpace(tip))
+}
+
+// Recheck changed bindings, not archival annotations on an unchanged revision.
+func (r deliveryRecord) checkChangedPointers(previous deliveryRecord) error {
+	for _, repo := range r.Repositories {
+		if !repo.carriesDeliveryChanges() || repo.DeliveryCommit == "" || slices.Contains(previous.Repositories, repo) {
+			continue
+		}
+		if !repo.onDeliveryBranch(repo.DeliveryCommit) {
+			return fmt.Errorf("unverified_delivery_commit: verify repository %q revision on its registered branch %q", repo.Alias, repo.Branch)
+		}
+	}
+	return nil
+}
+
 // correctionRecord identifies a repair and the evidence needed to consume it.
 type correctionRecord struct {
 	ID              string          `json:"id"`                        // Stable correction reference.
@@ -101,7 +143,10 @@ func readRevision(task Task, tasks []Task, record deliveryRecord) revisionStatus
 		}
 		commit, source = view.OriginalCommit, "task_result"
 	}
-	if !localCommit(task.Repo, commit) {
+	if (source == "delivery_commit" || repo.Branch != "") && !repo.onDeliveryBranch(commit) {
+		return view.problem("unverified_delivery_commit", "verify the revision on the registered delivery branch")
+	}
+	if source == "task_result" && repo.Branch == "" && !localCommit(task.Repo, commit) {
 		return view.problem("unverified_delivery_commit", "verify the full revision in the recorded local Git worktree")
 	}
 	if view.OriginalCommit != commit && !containsCommit(task.Repo, view.OriginalCommit, commit) &&

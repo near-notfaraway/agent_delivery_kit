@@ -3,6 +3,7 @@ package delivery_control
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,6 +46,24 @@ func TestDeliveryStageEvidence(t *testing.T) {
 	unrelated := git("rev-parse", "HEAD")
 	git("checkout", "-q", "delivery")
 
+	t.Run("current pointer must belong to delivery branch", func(t *testing.T) {
+		dir := t.TempDir()
+		repo := repositoryRecord{Alias: "api", Worktree: repoPath, Branch: "delivery", BaseCommit: base, DeliveryCommit: current}
+		record := designFixture(t, dir)
+		record["status"], record["repositories"] = "developing", []repositoryRecord{repo}
+		path := filepath.Join(dir, "delivery.json")
+		before := writeJSONFixture(t, path, record)
+		repo.DeliveryCommit = unrelated
+		patch, _ := json.Marshal(map[string]any{"repositories": []repositoryRecord{repo}})
+		if err := UpdateDelivery(path, patch, fixtureHash(before)); err == nil {
+			t.Error("published sibling branch revision")
+		}
+		task := Task{ID: "api", Repo: repoPath, Status: "completed", Result: &Completion{Commit: current}}
+		if got := readRevision(task, []Task{task}, deliveryRecord{Repositories: []repositoryRecord{repo}}); got.ConsumeCommit != "" {
+			t.Error("off-branch revision was consumable")
+		}
+	})
+
 	for _, tc := range []struct{ name, from, to, wantError string }{
 		{"requirement approved", "awaiting_requirement_review", "requirement_confirmed", ""},
 		{"outdated requirement approval", "awaiting_requirement_review", "requirement_confirmed", "requirement approval"},
@@ -62,6 +81,7 @@ func TestDeliveryStageEvidence(t *testing.T) {
 		{"baseline is outside current branch", "preparing_repos", "repos_ready", "baseline"},
 		{"missing worktree", "preparing_repos", "repos_ready", "worktree"},
 		{"final round on current revisions", "verifying", "completed", ""},
+		{"skipped task does not certify off-branch repository", "verifying", "completed", "unverified_delivery_commit"},
 		{"historical deferral result with current revisions", "verifying", "completed", ""},
 		{"missing final round reference", "verifying", "completed", "completion.validation_round"},
 		{"final round on stale revision", "verifying", "completed", "current delivery revisions"},
@@ -77,6 +97,10 @@ func TestDeliveryStageEvidence(t *testing.T) {
 		{"task still pending at completion", "verifying", "completed", "still pending"},
 		{"task result outside delivery revision", "developing", "verifying", "unverified_delivery_commit"},
 		{"same stage can preserve incomplete historical evidence", "completed", "completed", ""},
+		{"completed revision cannot drift", "completed", "completed", "completed"},
+		{"completed round cannot disappear", "completed", "completed", "completed"},
+		{"completed revisions cannot be reapproved in place", "completed", "completed", "completed"},
+		{"completed can record archive location", "completed", "completed", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -100,6 +124,10 @@ func TestDeliveryStageEvidence(t *testing.T) {
 			// Use a valid terminal graph unless the case exercises its evidence.
 			task := Task{ID: "a", Repo: repoPath, Status: "completed", Result: &Completion{Commit: base}}
 			switch tc.name {
+			case "skipped task does not certify off-branch repository":
+				task.Status, task.Result = "skipped", nil
+				repo["delivery_commit"], commits["api"] = unrelated, unrelated
+				finalApproval["commits"] = commits
 			case "outdated requirement approval":
 				approvals[0]["version"] = "r0"
 			case "decision is not document approval":
@@ -172,6 +200,21 @@ func TestDeliveryStageEvidence(t *testing.T) {
 				patch = documentConfirmationPatchFixture(t, dir, "design", record, approvals[1])
 			case "same stage can preserve incomplete historical evidence":
 				patch = []byte(`{"note":"historic fact"}`)
+			case "completed revision cannot drift", "completed revisions cannot be reapproved in place":
+				update := map[string]any{"repositories": []any{map[string]string{"alias": "api", "worktree": repoPath, "delivery_commit": unrelated}}}
+				if tc.name == "completed revisions cannot be reapproved in place" {
+					replacement := map[string]string{"api": unrelated}
+					newApproval := maps.Clone(finalApproval)
+					newApproval["id"], newApproval["commits"], newApproval["validation_round"] = "replacement", replacement, "new-round"
+					update["approvals"] = append(record["approvals"].([]map[string]any), newApproval)
+					update["integration_validation"] = map[string]any{"rounds": []any{round, map[string]any{"id": "new-round", "result": "passed", "evidence": "new.md", "commits": replacement}}}
+					update["completion"] = map[string]string{"approval_id": "replacement", "validation_round": "new-round"}
+				}
+				patch, _ = json.Marshal(update)
+			case "completed round cannot disappear":
+				patch = []byte(`{"integration_validation":null}`)
+			case "completed can record archive location":
+				patch = []byte(`{"control":{"state":"archived"},"archive_location":"archive/"}`)
 			}
 			before := writeJSONFixture(t, path, record)
 			if tc.name == "new pending decision and completion cannot both win" {
@@ -222,6 +265,9 @@ func TestDeliveryStageTransitions(t *testing.T) {
 		{name: "cannot enter a legacy stage", from: "developing", to: "releasing", wantError: "delivery_transition"},
 		{name: "cannot start with an unknown stage", from: "init", to: "typo", wantError: "delivery_transition"},
 		{name: "normal development", from: "control_ready", to: "developing"},
+		{name: "active graph stays fixed", from: "developing", to: "developing", repoint: true, wantError: "cannot change the registered task graph"},
+		{name: "suspended graph stays fixed", from: "blocked", resume: "developing", to: "blocked", repoint: true, wantError: "cannot change the registered task graph"},
+		{name: "suspension cannot replace graph", from: "developing", to: "blocked", repoint: true, wantError: "cannot change the registered task graph"},
 		{name: "cannot swap a ready graph on development entry", from: "control_ready", to: "developing", repoint: true, wantError: "cannot change the registered task graph"},
 		{name: "record blocker despite stale design", from: "developing", to: "blocked"},
 		{name: "cannot forge resume on entry", from: "developing", to: "blocked", proposedResume: "verifying", wantError: "resume_status"},
@@ -265,6 +311,9 @@ func TestDeliveryStageTransitions(t *testing.T) {
 			}
 			if tc.repoint {
 				patch["control"] = map[string]string{"job": "other.json"}
+				if tc.from == tc.to {
+					delete(patch, "history")
+				}
 			}
 			data, err := json.Marshal(patch)
 			if err != nil {

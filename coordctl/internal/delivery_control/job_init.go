@@ -32,6 +32,9 @@ func InitJob(deliveryPath string, data []byte) (string, error) {
 		if err := readJSONFile(path, &record); err != nil {
 			return err
 		}
+		if record.Control.State == "archived" {
+			return fmt.Errorf("delivery_stage: task control is archived")
+		}
 		if !delivery_stage.AllowsJobInit(record.Status) {
 			return fmt.Errorf("delivery_stage: job-init requires preparing_control, got %q", record.Status)
 		}

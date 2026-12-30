@@ -41,23 +41,28 @@ func newFixtureRepository(t *testing.T, dir string) (string, string) {
 		}
 		return strings.TrimSpace(string(out))
 	}
-	git("", "init", "-q", repo)
+	git("", "init", "-q", "-b", "delivery", repo)
 	tree := git("", "-C", repo, "hash-object", "-w", "-t", "tree", "--stdin")
 	commit := git("tree "+tree+"\nauthor Fixture <fixture@example.test> 1700000000 +0000\ncommitter Fixture <fixture@example.test> 1700000000 +0000\n\nfixture\n",
 		"-C", repo, "hash-object", "-w", "-t", "commit", "--stdin")
+	git("", "-C", repo, "update-ref", "refs/heads/delivery", commit)
 	return repo, commit
 }
 
 // writeTaskDeliveryFixture registers the fixture's actual graph for task operations.
-func writeTaskDeliveryFixture(t *testing.T, project string) string {
+func writeTaskDeliveryFixture(t *testing.T, project string, repositories ...map[string]string) string {
 	t.Helper()
 	delivery := filepath.Join(filepath.Dir(project), "delivery.json")
-	data, err := json.Marshal(map[string]any{"schema_version": 2, "name": "demo", "status": "developing", "control": map[string]string{"job": project}})
+	data, err := json.Marshal(map[string]any{"schema_version": 2, "name": "demo", "status": "developing", "control": map[string]string{"job": project}, "repositories": repositories})
 	if err != nil {
 		t.Fatal(err)
 	}
 	writeFixtureFile(t, delivery, withDesignGate(t, filepath.Dir(project), string(data)))
 	return delivery
+}
+
+func fixtureRepoRecord(repo, base string) map[string]string {
+	return map[string]string{"alias": "api", "worktree": repo, "branch": "delivery", "base_commit": base}
 }
 
 // withDesignGate supplies independent coverage evidence for fixtures without external design prerequisites.

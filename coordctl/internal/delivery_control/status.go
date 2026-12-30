@@ -322,8 +322,11 @@ func (s *DeliveryStatus) readTasks(store *Store, project *Project, record delive
 // taskIssues explains why an individual task cannot be dispatched or resumed.
 func (s *DeliveryStatus) taskIssues(store *Store, task Task, tasks []Task, states map[string]string, revisions map[string]revisionStatus, record deliveryRecord) []statusIssue {
 	_, issues := record.designReadinessForTask(record.deliveryPath, task.ID)
-	if s.Stage != "control_ready" && s.Stage != "developing" {
-		issues = append(issues, statusIssue{"delivery_stage", "delivery is in stage " + s.Stage})
+	if err := record.taskWriteStageError(); err != nil {
+		issues = append(issues, statusIssue{"delivery_stage", err.Error()})
+	}
+	if err := record.taskScopeError(task); err != nil {
+		issues = append(issues, statusIssue{"repository_not_writable", err.Error()})
 	}
 	if info, err := os.Stat(task.Repo); err != nil || !info.IsDir() {
 		issues = append(issues, statusIssue{"worktree_unavailable", "inspect the recorded worktree: " + task.Repo})

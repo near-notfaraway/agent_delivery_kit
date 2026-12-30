@@ -60,8 +60,8 @@
 | `requirement_confirmed` | 需求整稿记录通过下方文档确认检查。 |
 | `design_confirmed`、`preparing_repos` | 需求和方案整稿均通过文档确认检查；同一条有效方案批准的 `requirement_version` 必须等于当前已确认的需求版本。 |
 | `repos_ready` | 存在改动仓库；仓库 `alias` 和 `worktree` 指向的本地 Git 工作树根路径各自唯一，当前检出分支等于 `branch`，`HEAD` 包含 `base_commit` 指定的完整本地提交。CLI 不检出分支、不获取远端对象。 |
-| `control_ready` | 登记的任务图是可读取的非空 version 1 任务图，通过名称、任务和依赖关系检查；各任务路径匹配唯一已登记仓库并指向其 Git 工作树根目录。仍在本阶段但修改图位置登记时也执行检查。 |
-| `developing`、`verifying` | 跳转不能同时更换已登记的任务图；同阶段维护 `verifying` 时也不能改图位置。进入 `verifying` 时，按[验收交接](#验收交接)核验任务及修订。 |
+| `control_ready` | 登记的任务图是可读取的非空 version 1 任务图，通过名称、任务和依赖关系检查；各任务路径匹配唯一可写仓库并指向其 Git 工作树根目录。从启用调度起固定任务图位置，暂停、恢复和回退修订文档时也沿用原图。 |
+| `developing`、`verifying` | 进入 `verifying` 时，按[验收交接](#验收交接)核验任务及修订。 |
 | `completed`（正常路径） | 按[正常完成条件](#正常完成条件)核验验收轮次、最终确认、任务及修订、待批决策和报告。 |
 
 文档确认检查要求 `version` 非空、与 `confirmed_version` 相同且 `review_status: confirmed`；`approvals` 中有同类 `stage`（`requirement` 或 `design`）、同版本且仍有效的批准，含 Reviewer、RFC 3339 时间和证据。关联决策、任务、修复或方案延期项的批准不能用于整稿确认。记录结构见[文档状态与版本](../skills/delivery-flow/references/delivery_records.md#文档状态与版本)。
@@ -93,6 +93,8 @@ CLI 核验以下记录的一致性。`passed_with_approved_deferral` 是可识�
 
 旧记录查询和同阶段维护无需补造旧证据；正常推进时，只补登记能核实的方案基线或确认依据。不能把旧批准静默改成对新基线或新修订的批准。
 
+正常结项后，仍可补充备注或归档位置。同阶段更新须保留已绑定的最终轮次、批准 ID 和各仓库验收提交，且该轮验收和批准仍有效；检查只读记录，不要求已清理的 worktree 仍存在。需要更换交付修订时，先按结项后修复路径重开，再对新修订验收、确认。
+
 ### 旧交付归档例外
 
 用户明确确认指定旧需求已完成、要求收尾时，协调者可以直接结项。补丁须包含本次 `completion`，填写 `basis: user_confirmed_requirement_complete` 和非空字符串 `evidence`、`scope`；清除 `resume_status`，登记 RFC 3339 格式的 `completed_at` 和 `control.state: archived`，并用 `report` 指向需求目录中已落盘的非空普通文件。不得同次修改方案字段或提交 `design_checks`。报告保留原失败、未运行、未验证和延期范围。
@@ -103,6 +105,6 @@ CLI 核验以下记录的一致性。`passed_with_approved_deferral` 是可识�
 
 通过 [`delivery-update`](cli.md#delivery-update统一写入整体记录) 提交目标 `status` 和适用的证据。初始化或切换阶段时，在补丁中保留既有 `history` 前缀，末尾追加一条含非空 `reason` 和 `evidence` 的事件。CLI 核对跳转和门禁，按[例外跳转](#例外跳转)处理 `resume_status`；通过后填写事件的 `from`、`to`、`at` 及整体 `updated_at`。初始化的 `from` 为 `null`，并写入 `created_at`。
 
-同阶段补事实不追加或改写 `history`，不改 `resume_status`，也不触发仅用于阶段进入的检查；方案维护和 `control_ready` 的图位置维护仍按上文各自条件校验。阶段门禁失败时，补齐可核实证据或按合法路径调整阶段。
+同阶段补事实不追加或改写 `history`，不改 `resume_status`，也不触发仅用于阶段进入的检查；方案维护、任务图登记和已结项记录仍按上文各自条件校验。阶段门禁失败时，补齐可核实证据或按合法路径调整阶段。
 
 跳转只记录状态，不自动启动、分派、验证、推送、部署或清理。阶段动作及其授权由协调者和所属阶段执行；查询也不会触发跳转。

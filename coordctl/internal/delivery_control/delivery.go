@@ -263,8 +263,13 @@ func updateDelivery(path string, patch []byte, expectedSHA256 string, activity [
 		prior := object(object(object(old["documents"])["design"])["review_candidate"])
 		pending := object(object(object(record["documents"])["design"])["review_candidate"])
 		designCandidateChanged := jsonString(prior["content_sha256"]) != jsonString(pending["content_sha256"])
-		if err := applyDeliveryStage(path, previous, next, creating, designCandidateChanged, changes, record, proposed); err != nil {
+		if err := applyDeliveryStage(path, previous, next, creating, designCandidateChanged, changes, old, record, proposed); err != nil {
 			return err
+		}
+		if _, changed := changes["repositories"]; changed && next.Status != "completed" {
+			if err := next.checkChangedPointers(previous); err != nil {
+				return err
+			}
 		}
 		now := time.Now().UTC()
 		if !creating {

@@ -160,7 +160,7 @@ func TestCoordinationAcrossProcesses(t *testing.T) {
 		writeFixtureFile(t, project, fmt.Sprintf(`{"version":1,"name":"demo","tasks":[
 			{"id":"api","repo":%q,"status":"pending"},
 			{"id":"sdk","repo":%q,"status":"pending","depends_on":["api"]}]}`, repo, dir))
-		delivery := writeTaskDeliveryFixture(t, project)
+		delivery := writeTaskDeliveryFixture(t, project, fixtureRepoRecord(repo, commit))
 		call := func(success bool, command string, args ...string) string {
 			t.Helper()
 			out, err := exec.Command(binary, append([]string{command, "--job", project, "--delivery", delivery}, args...)...).CombinedOutput()
@@ -292,7 +292,7 @@ func newCoordinationFixture(t *testing.T, binary string) (string, func(bool, str
 	if err := os.WriteFile(project, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	delivery := writeTaskDeliveryFixture(t, project)
+	delivery := writeTaskDeliveryFixture(t, project, fixtureRepoRecord(repo, commit))
 	return project, func(success bool, command string, args ...string) string {
 		t.Helper()
 		base := []string{command, "--job", project}

@@ -185,13 +185,35 @@ func TestTaskCommandsEnforceDeliveryConditions(t *testing.T) {
 					t.Fatalf("independent task blocked: %s", &stderr)
 				}
 			}
-			writeFixtureFile(t, delivery, withDesignGate(t, dir, `{"name":"demo","status":"developing","control":{"job":"project.json"},
-				"approvals":[{"id":"A1","decision_id":"D1","reviewer":"user","at":"today","evidence":"review.md"}]}`))
+			writeFixtureFile(t, delivery, withDesignGate(t, dir, fmt.Sprintf(`{"name":"demo","status":"developing","control":{"job":"project.json"},
+				"repositories":[{"alias":"api","worktree":%q,"branch":"delivery","base_commit":%q}],
+				"approvals":[{"id":"A1","decision_id":"D1","reviewer":"user","at":"today","evidence":"review.md"}]}`, repo, commit)))
 			stderr.Reset()
 			if code := run(args, &out, &stderr); code != 0 {
 				t.Fatalf("approved operation exit = %d: %s", code, &stderr)
 			}
 		})
+	}
+}
+
+func TestCompleteWaitsForUpstreamRepair(t *testing.T) {
+	dir := t.TempDir()
+	repo, commit := newFixtureRepository(t, dir)
+	project := filepath.Join(dir, "job.json")
+	delivery := writeTaskDeliveryFixture(t, project, fixtureRepoRecord(repo, commit))
+	initial := fmt.Sprintf(`{"version":1,"name":"demo","tasks":[{"id":"up","repo":%q,"status":"completed","result":{"commit":%q}},{"id":"down","repo":%q,"status":"claimed","owner":"writer","depends_on":["up"]}]}`, repo, commit, repo)
+	writeFixtureFile(t, project, initial)
+	var record map[string]any
+	if err := json.Unmarshal([]byte(readFixtureFile(t, delivery)), &record); err != nil {
+		t.Fatal(err)
+	}
+	record["corrections"] = []any{map[string]string{"id": "C1", "task_id": "up", "status": "awaiting_review"}}
+	data, _ := json.Marshal(record)
+	writeFixtureFile(t, delivery, string(data))
+	var out, stderr bytes.Buffer
+	code := run([]string{"complete", "--job", project, "--delivery", delivery, "--task", "down", "--owner", "writer", "--commit", commit, "--validation", "passed", "--handoff", "ready"}, &out, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "dependency_revision_unavailable") || readFixtureFile(t, project) != initial {
+		t.Fatalf("unresolved upstream: exit %d: %s", code, &stderr)
 	}
 }
 
@@ -242,10 +264,9 @@ func TestCompleteRejectsInvalidCommit(t *testing.T) {
 	dir := t.TempDir()
 	repo, commit := newFixtureRepository(t, dir)
 	project := filepath.Join(dir, "project.json")
-	delivery := filepath.Join(dir, "delivery.json")
+	delivery := writeTaskDeliveryFixture(t, project, fixtureRepoRecord(repo, commit))
 	initial := fmt.Sprintf(`{"version":1,"name":"demo","tasks":[{"id":"task","repo":%q,"status":"claimed","owner":"writer"},
 		{"id":"downstream","repo":%q,"status":"pending","depends_on":["task"]}]}`, repo, dir)
-	writeFixtureFile(t, delivery, withDesignGate(t, dir, `{"name":"demo","status":"developing","control":{"job":"project.json"}}`))
 	for _, revision := range []string{"abc123", strings.Repeat("1", 40), commit} {
 		writeFixtureFile(t, project, initial)
 		var out, stderr bytes.Buffer
@@ -329,6 +350,7 @@ func TestTaskCommandsShareDeferredBlockerSemantics(t *testing.T) {
 					t.Fatal(err)
 				}
 				checks := record["design_checks"].(map[string]any)
+				record["repositories"] = []map[string]string{fixtureRepoRecord(repo, commit)}
 				delete(checks, "review")
 				checks["items"] = []any{map[string]any{"id": "contract", "question": "Contract?",
 					"impact": "Selected call.", "status": "deferred", "approval_id": "A1"}}
@@ -830,10 +852,13 @@ func correctionFixture(t *testing.T) (delivery, commit, original string) {
 		t.Fatalf("create repair: %v: %s", err, out)
 	}
 	commit = strings.TrimSpace(string(out))
+	if err := exec.Command("git", "-C", repo, "update-ref", "refs/heads/dev-demo", commit).Run(); err != nil {
+		t.Fatal(err)
+	}
 	delivery = filepath.Join(dir, "delivery.json")
 	writeFixtureFile(t, delivery, fmt.Sprintf(`{
 		"schema_version":2,"status":"verifying","branch":"dev-demo","extension":9007199254740993,
-		"repositories":[{"alias":"api","worktree":%q,"delivery_commit":%q,"extension":9007199254740993}],
+		"repositories":[{"alias":"api","branch":"dev-demo","worktree":%q,"delivery_commit":%q,"extension":9007199254740993}],
 		"corrections":[{"id":"C1","task_id":"api","repo":"api","original_task_commit":%q,"parent_commit":%q,
 			"commit":null,"review":"review.md","validation":"validation.md","approval_id":"A1","extension":9007199254740993}],
 		"approvals":[{"id":"A1","correction_id":"C1","reviewer":"user","at":"today","evidence":"approval.md"}],
@@ -911,7 +936,7 @@ func TestStatusResumesWithCurrentApprovedRevision(t *testing.T) {
 	delivery := func(pointer, corrections, approvals string) string {
 		return fmt.Sprintf(`{"schema_version":2,"name":"demo","status":"developing",
 		  "control":{"job":"legacy-control/graph.json"},
-		  "repositories":[{"alias":"api","worktree":%q,"delivery_commit":%q}],
+		  "repositories":[{"alias":"api","branch":"delivery","worktree":%q,"delivery_commit":%q}],
 		  "blockers":[{"id":"B1","reason":"fixed","resolved_at":"yesterday"},{"id":"B2","reason":"verify target"}],
 		  "corrections":%s,"approvals":%s}`, repo, pointer, corrections, approvals)
 	}
@@ -947,6 +972,11 @@ func TestStatusResumesWithCurrentApprovedRevision(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			tip := repaired
+			if strings.Contains(tc.input, `"approved_delta_equivalent"`) {
+				tip = object(rebased, rebasedTree)
+			}
+			git("", "-C", repo, "update-ref", "refs/heads/delivery", tip)
 			tc.input = withDesignGate(t, dir, tc.input)
 			writeFixtureFile(t, deliveryPath, tc.input)
 			status := readStatusOutput(t, "--delivery", deliveryPath)

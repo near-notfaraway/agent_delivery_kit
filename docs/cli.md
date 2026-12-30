@@ -15,13 +15,13 @@ DELIVERY=/absolute/path/to/requirement/delivery.json
 
 `KIT_DIR` 在流程中表示工具包的绝对路径。需求与方案、整体记录和控制材料的位置由交付流程定义。任务命令读取指定的控制文件，写入任务状态时还读取整体记录；`status` 与 `delivery-update` 操作 `delivery.json`。恢复已有需求时先核实其入口和任务二进制。
 
-`claim`、`complete`、`skip`、`decide` 和 `task-add` 须同时传入 `--delivery` 和 `--job`。写入时，`--job` 必须指向按[记录路径顺序](#status检查整体交付和恢复位置)找到的同一实际文件。记录未指向正确任务图时，由协调者核实后通过 `delivery-update` 修正。上述命令按“整体记录 → 决策日志 → 任务图”的顺序持有各文件的 `.lock`，再核验并写入。
+`claim`、`complete`、`skip`、`decide` 和 `task-add` 须同时传入 `--delivery` 和 `--job`。写入时，`--job` 必须指向按[记录路径顺序](#status检查整体交付和恢复位置)找到的同一实际文件。启动调度后，按[状态机规则](delivery-state-machine.md#进入条件)沿用已登记的图。上述命令按“整体记录 → 决策日志 → 任务图”的顺序持有各文件的 `.lock`，再核验并写入。
 
 更换任务二进制时，先停止旧写入者，再在安全交接点切换 CLI 和调用参数；不覆盖活跃二进制。
 
 ### 认领、首次完成和跳过的共同门禁
 
-`claim`、首次 `complete` 和 `skip` 只允许在 `control_ready` 或 `developing` 写入，并检查[待批决策](#decide记录设计偏离)、当前方案证据和任务阻塞。
+`claim`、首次 `complete` 和 `skip` 只允许在 `control_ready` 或 `developing` 写入，并检查[待批决策](#decide记录设计偏离)、当前方案证据和任务阻塞。`control.state: archived` 时任务图仅供读取；恢复写入前须核实原图和决策日志，并清除归档标记。只读参考及外部负责仓库不能建写任务或认领。认领、完成和跳过只更新该任务的对应字段，保留其他任务和扩展字段。
 
 `status` 和上述写入按方案前置的 `task_ids` 限定影响，`resolved_task_ids` 标记已解除的任务。新前置未入清单或延期批准被撤销时，只阻止关联任务；前置未限定任务、核查项未关联已知前置，或方案版本、文件、清单结构、复核决定或必需的复核记录不满足条件时，按整体缺口处理。有效延期可保留未解除的事实，既不阻塞普通任务，也不解除其他阶段的阻塞。完整诊断见 `status.design_check_issues`；整体阶段推进按[方案可行性检查](delivery-state-machine.md#方案可行性检查)执行。
 
@@ -150,7 +150,7 @@ CLI 填写阶段节点和时间。文档版本变化自动登记；评审反馈�
 | `tasks`、`ready` | 当前任务、owner、前置依赖和阻塞原因；仅在允许调度的阶段列出无已知阻塞的 `pending` 任务 |
 | `revisions` | 按已完成任务列出 `original_commit`（首次完成）、`delivery_commit`（当前记录）、`consume_commit`（本地核验后可选用的提交）、来源和 `next_action` |
 
-如果只缺当前指针、历史结果唯一且本地 Git 可核验，`status` 给出历史结果及 `record_delivery_commit` 提示，无需重放 `complete`。如果已有相关修复而指针、修复包含关系或评审/验证/批准记录不齐，就不给出 `consume_commit`，只提示补齐，不从 HEAD 猜测，也不回退到历史结果。
+新登记的交付提交及供下游消费的显式指针必须能从对应仓库登记的本地需求分支到达。旧记录已有指针但缺少分支时，核实并补登记再调度。如果只缺当前指针、历史结果唯一且本地 Git 可核验，`status` 给出历史结果及 `record_delivery_commit` 提示，无需重放 `complete`。如果已有相关修复而指针、修复包含关系或评审/验证/批准记录不齐，就不给出 `consume_commit`，只提示补齐，不从 HEAD 猜测，也不回退到历史结果。
 
 已批准的 rebase 可按[恢复与返工](../skills/delivery-flow/references/recovery_and_corrections.md)登记两组基线和等价标记。CLI 实际比较完整补丁，并核对批准与证据；等价重写可消费，缺记录或差异不一致时继续阻止依赖消费。
 
@@ -225,7 +225,7 @@ CLI 填写阶段节点和时间。文档版本变化自动登记；评审反馈�
 
 任务必须为 `pending`，且全部依赖已 `completed` 或 `skipped`。成功后状态为 `claimed`，`owner` 保存认领者标识。同一任务的并发认领只有一个成功；同一控制文件内，指向同一实际 worktree 的不同任务也不能同时被认领，包括通过符号链接访问该目录。重复认领已 `claimed` 的任务会失败；CLI 不提供超时回收或强制接管。
 
-除[共同门禁](#认领首次完成和跳过的共同门禁)外，已完成的上游还须有 `status.revisions` 可核验的消费修订；符合回退条件的历史结果也可用。已跳过的上游无需提供修订。
+认领和首次完成时，直接依赖均须已完成或跳过；已完成的上游还须有 `status.revisions` 可核验的消费修订，符合回退条件的历史结果也可用。若认领后上游进入返工且修订不可用，保留当前 owner，待上游重新就绪并核实实际消费版本后再交接。已跳过的上游无需提供修订。
 
 ### complete：保存完成证据
 
@@ -239,7 +239,7 @@ CLI 填写阶段节点和时间。文档版本变化自动登记；评审反馈�
 
 任务必须为 `claimed`，`owner` 必须与记录中的认领者一致。`commit`、`validation` 和 `handoff` 均为必填；成功后状态为 `completed`，证据保存到 `result`。同一 owner 使用完全相同的证据重试时，命令成功且不改写记录；提交、验证或交接内容不同则报冲突，原结果保留。`--validation` 接收一个字符串，保存为含该字符串的数组。
 
-首次完成须通过[共同门禁](#认领首次完成和跳过的共同门禁)，并核验完整 Git SHA 在指定 worktree 中确为本地 commit 对象；CLI 不从远端获取对象。检查失败时，任务保持 `claimed`。
+首次完成须通过[共同门禁](#认领首次完成和跳过的共同门禁)。任务的 worktree 必须唯一匹配已登记的改动仓库；提交须为本地完整 commit，包含该仓库的 `base_commit`，且能从本地登记分支 `refs/heads/<branch>` 到达。分支后来已有其他提交不影响交接。旧记录缺少分支或基线时，先核实并补登记，再重试。CLI 不从远端获取对象；检查失败时任务保持 `claimed`。
 
 验证和交接字段只检查非空。按[单仓交接步骤](../skills/task-execution/SKILL.md#5-授权提交与完成交接)核验真实提交、授权、验证和下游获取证据；[集成验收](../skills/integration-validation/SKILL.md)另核对实际功能。提交本身不解锁依赖。`complete` 使任务满足依赖的状态条件；协调者核验结果并同步当前交付修订后再调度，下游仍须通过 `claim` 的实际检查。
 

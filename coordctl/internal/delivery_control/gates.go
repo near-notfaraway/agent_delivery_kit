@@ -73,6 +73,25 @@ func (r deliveryRecord) pendingDecisions(decisions []Decision) []Decision {
 	return pending
 }
 
+func (r deliveryRecord) taskWriteStageError() error {
+	if r.Control.State == "archived" {
+		return fmt.Errorf("delivery_stage: task control is archived")
+	}
+	if !delivery_stage.AllowsTaskWrites(r.Status) {
+		return fmt.Errorf("delivery_stage: delivery is in stage %s", r.Status)
+	}
+	return nil
+}
+
+func (r deliveryRecord) taskScopeError(task Task) error {
+	for _, repo := range r.Repositories {
+		if sameWorktree(task.Repo, repo.Worktree) && !repo.carriesDeliveryChanges() {
+			return fmt.Errorf("task %q: repository %q has role %q and is not writable", task.ID, repo.Alias, repo.Role)
+		}
+	}
+	return nil
+}
+
 // checkTaskDecisions checks current design, blockers and decisions before task writes.
 func (s *Store) checkTaskDecisions(task Task, project *Project, record deliveryRecord) error {
 	if record.Name != "" && record.Name != project.Name {
@@ -91,8 +110,8 @@ func (s *Store) checkTaskDecisions(task Task, project *Project, record deliveryR
 	if err := designReadinessError(issues); err != nil {
 		return err
 	}
-	if !delivery_stage.AllowsTaskWrites(record.Status) {
-		return fmt.Errorf("delivery_stage: delivery is in stage %s", record.Status)
+	if err := record.taskWriteStageError(); err != nil {
+		return err
 	}
 	if issues := record.taskBlockerIssues(task.ID); len(issues) != 0 {
 		return fmt.Errorf("%s: %s", issues[0].Code, issues[0].Message)
